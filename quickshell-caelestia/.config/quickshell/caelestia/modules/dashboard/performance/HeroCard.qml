@@ -16,7 +16,14 @@ StyledRect {
     required property string subLabel
     required property color accent
     required property real usage
-    required property real temperature
+    property real temperature: NaN
+
+    property string detailIcon: temperature > 90 ? "thermometer_alert" : "thermometer"
+    property color detailIconColor: temperature > 90 ? Colours.palette.m3error : accent
+    property string detailText: Units.formatSensorTemp(temperature)
+    property string detailSubText: ""
+    property real detailProgress: temperature / 100
+    property bool detailIndeterminate: isNaN(usage) || isNaN(temperature)
 
     color: Colours.tPalette.m3surfaceContainer
     radius: Tokens.rounding.extraLarge
@@ -56,7 +63,8 @@ StyledRect {
         anchors.left: tempProg.right
         anchors.right: usageShape.left
         anchors.verticalCenter: tempProg.verticalCenter
-        anchors.margins: Tokens.spacing.large
+        anchors.leftMargin: Tokens.spacing.medium
+        anchors.rightMargin: Tokens.spacing.medium
         spacing: Tokens.spacing.extraSmall
 
         StyledText {
@@ -78,33 +86,48 @@ StyledRect {
         id: detailsRow
 
         anchors.left: parent.left
+        anchors.right: usageShape.left
         anchors.bottom: parent.bottom
         anchors.margins: Tokens.padding.largeIncreased
+        anchors.rightMargin: Tokens.spacing.large
         spacing: Tokens.spacing.extraSmall
 
         RowLayout {
             Layout.leftMargin: -Tokens.padding.extraSmall
+            Layout.fillWidth: true
             spacing: Tokens.spacing.extraSmall
 
             MaterialIcon {
                 Layout.topMargin: Math.round(fontInfo.pointSize * 0.08)
-                text: root.temperature > 90 ? "thermometer_alert" : "thermometer"
-                color: root.temperature > 90 ? Colours.palette.m3error : root.accent
+                text: root.detailIcon
+                color: root.detailIconColor
                 fontStyle: Tokens.font.icon.medium
                 fill: 1
             }
 
             StyledText {
-                text: Units.formatSensorTemp(root.temperature)
+                Layout.alignment: Qt.AlignBaseline
+                text: root.detailText
                 font: Tokens.font.body.builders.medium.build()
+            }
+
+            StyledText {
+                visible: root.detailSubText.length > 0
+                Layout.alignment: Qt.AlignBaseline
+                Layout.fillWidth: true
+                text: root.detailSubText
+                font: Tokens.font.body.small
+                color: Colours.palette.m3onSurfaceVariant
+                elide: Text.ElideRight
             }
         }
 
         StyledProgressBar {
-            value: root.temperature / 100
+            Layout.fillWidth: true
+            value: root.detailProgress
             implicitHeight: Tokens.padding.small
             fgColour: root.accent
-            indeterminate: isNaN(root.usage) || isNaN(root.temperature)
+            indeterminate: root.detailIndeterminate
         }
     }
 

@@ -12,6 +12,7 @@ return {
     ------------------
 
     -- Local overrides (kept from the user's config)
+    browser                    = "flatpak run com.microsoft.Edge --ozone-platform-hint=auto --enable-features=WaylandWindowDecorations --password-store=gnome-libsecret",
     cursorTheme                = "macOS",
     cursorSize                 = 24,
     sleepGestureCmd            = "systemctl suspend",
@@ -24,12 +25,12 @@ return {
     kbMoveWinToWsGroup         = "CTRL + SUPER + ALT",
 
     -- Move window to/from special workspace
-    kbMoveWinToWsSpecial       = { "SUPER + ALT + SHIFT + grave", "CTRL + SUPER + SHIFT + Up" },
-    kbMoveWinFromWsSpecial     = "CTRL + SUPER + SHIFT + Down",
+    kbMoveWinToWsSpecial       = { "SUPER + ALT + SHIFT + S", "SUPER + ALT + Up" },
+    kbMoveWinFromWsSpecial     = "SUPER + ALT + Down",
     kbMoveWinToWsNext          = { "SUPER + ALT + Page_Down", "CTRL + SUPER + SHIFT + Right" },
     kbMoveWinToWsPrev          = { "SUPER + ALT + Page_Up", "CTRL + SUPER + SHIFT + Left" },
-    kbNextWs                   = { "SUPER + Page_Down", "CTRL + SUPER + Right" },
-    kbPrevWs                   = { "SUPER + Page_Up", "CTRL + SUPER + Left" },
+    kbNextWs                   = "CTRL + SUPER + Page_Down",
+    kbPrevWs                   = "CTRL + SUPER + Page_Up",
     kbNextWsGroup              = "CTRL + SUPER + mouse_down",
     kbPrevWsGroup              = "CTRL + SUPER + mouse_up",
 
@@ -60,11 +61,11 @@ return {
     kbCloseWindow              = "SUPER + Q",
 
     -- Special workspaces
-    kbSpecialWs                = "SUPER + ALT + grave",
+    kbSpecialWs                = "SUPER + ALT + S",
     kbSystemMonitorWs          = "CTRL + SHIFT + Escape",
-    kbMusicWs                  = "SUPER + ALT + Period",
-    kbCommunicationWs          = "SUPER + ALT + Slash",
-    kbTodoWs                   = "SUPER + ALT + Semicolon",
+    kbMusicWs                  = "SUPER + ALT + M",
+    kbCommunicationWs          = "SUPER + ALT + D",
+    kbTodoWs                   = "SUPER + ALT + R",
 
     -- Apps
     kbTerminal                 = "SUPER + Return",
@@ -87,7 +88,7 @@ return {
     kbMediaNext                = "CTRL + SUPER + Equal",
     kbMediaPrev                = "CTRL + SUPER + Minus",
     kbMediaStop                = "CTRL + SUPER + Backspace",
-    kbVolumeMute               = "SUPER + SHIFT + M",
+    kbVolumeMute               = "",
 
     -- Misc
     -- Tapping physical Left Ctrl (mapped to SUPER by keyd) opens the launcher;
@@ -101,9 +102,9 @@ return {
     kbRestoreLock              = "SUPER + ALT + Escape",
     kbSleep                    = "SUPER + ALT + SHIFT + Escape",
 
-    -- Clipboard and emoji picker
-    kbClipboard                = "SUPER + Insert",
-    kbClipboardDel             = "SUPER + SHIFT + Insert",
+    -- Clipboard and emoji picker (keyd maps physical Super+V -> SUPER+V, physical Super+Alt+V -> SUPER+ALT+V)
+    kbClipboard                = "SUPER + V",
+    kbClipboardDel             = "SUPER + ALT + V",
     kbClipboardPasteLatest     = "CTRL + SHIFT + ALT + V",
     kbEmoji                    = "CTRL + SUPER + Space",
 }

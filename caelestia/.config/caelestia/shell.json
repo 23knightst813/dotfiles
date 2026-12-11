@@ -4,27 +4,75 @@
             "enabled": true
         }
     },
+    "background": {
+        "wallpaperEnabled": true
+    },
     "bar": {
+        "activeWindow": {
+            "compact": true,
+            "inverted": false,
+            "showOnHover": true
+        },
+        "showOnHover": true,
         "statusIcons": [
-            { "id": "lockStatus", "enabled": true },
-            { "id": "audio", "enabled": false },
-            { "id": "microphone", "enabled": false },
-            { "id": "kbLayout", "enabled": false },
-            { "id": "network", "enabled": true },
-            { "id": "wirelessDisplay", "enabled": false },
-            { "id": "bluetooth", "enabled": true },
-            { "id": "battery", "enabled": true }
-        ]
+            {
+                "enabled": true,
+                "id": "lockStatus"
+            },
+            {
+                "enabled": false,
+                "id": "audio"
+            },
+            {
+                "enabled": false,
+                "id": "microphone"
+            },
+            {
+                "enabled": false,
+                "id": "kbLayout"
+            },
+            {
+                "enabled": true,
+                "id": "network"
+            },
+            {
+                "enabled": false,
+                "id": "wirelessDisplay"
+            },
+            {
+                "enabled": true,
+                "id": "bluetooth"
+            },
+            {
+                "enabled": true,
+                "id": "battery"
+            }
+        ],
+        "tray": {
+            "background": false,
+            "compact": false,
+            "recolour": true
+        }
+    },
+    "dashboard": {
+        "dragThreshold": 0,
+        "showClockSeconds": false,
+        "showOnHover": false
     },
     "launcher": {
         "favouriteApps": [
-            "foot"
+            "foot",
+            "com.microsoft.Edge",
+            "gaggia-espresso"
         ]
     },
     "services": {
         "defaultPlayer": "Spotifast",
         "gpuType": "Generic",
-        "lyricsBackend": "Auto"
+        "lyricsBackend": "Auto",
+        "sensorUnits": "Celsius",
+        "smartScheme": true,
+        "weatherUnits": "Celsius"
     },
     "session": {
         "commands": {
@@ -46,5 +94,45 @@
                 "poweroff"
             ]
         }
+    },
+    "utilities": {
+        "quickToggles": [
+            {
+                "enabled": true,
+                "id": "wifi"
+            },
+            {
+                "enabled": true,
+                "id": "bluetooth"
+            },
+            {
+                "enabled": true,
+                "id": "mic"
+            },
+            {
+                "enabled": true,
+                "id": "settings"
+            },
+            {
+                "enabled": true,
+                "id": "gameMode"
+            },
+            {
+                "enabled": true,
+                "id": "wallpaperPlaying"
+            },
+            {
+                "enabled": true,
+                "id": "dnd"
+            },
+            {
+                "enabled": false,
+                "id": "vpn"
+            },
+            {
+                "enabled": false,
+                "id": "wirelessDisplay"
+            }
+        ]
     }
 }

@@ -1,0 +1,8 @@
+/* Allow members of wheel group to run gsr-kms-server without auth prompts */
+polkit.addRule(function(action, subject) {
+    if (action.id === "org.freedesktop.policykit.exec" &&
+        action.lookup("program") === "/usr/bin/gsr-kms-server" &&
+        subject.isInGroup("wheel")) {
+        return polkit.Result.YES;
+    }
+});

@@ -18,7 +18,7 @@ Item {
         id: placeholder
 
         anchors.centerIn: parent
-        active: !Config.dashboard.performance.showCpu && !(Config.dashboard.performance.showGpu && Gpu.type !== GpuType.None) && !Config.dashboard.performance.showMemory && !Config.dashboard.performance.showStorage && !Config.dashboard.performance.showNetwork && !(UPower.displayDevice.isLaptopBattery && Config.dashboard.performance.showBattery)
+        active: !Config.dashboard.performance.showCpu && !(Config.dashboard.performance.showGpu && Gpu.type !== GpuType.None) && !Npu.available && !Config.dashboard.performance.showMemory && !Config.dashboard.performance.showStorage && !Config.dashboard.performance.showNetwork && !(UPower.displayDevice.isLaptopBattery && Config.dashboard.performance.showBattery)
         asynchronous: true
 
         sourceComponent: ColumnLayout {
@@ -48,7 +48,7 @@ Item {
         }
     }
 
-    RowLayout {
+    ColumnLayout {
         id: content
 
         anchors.left: parent.left
@@ -56,86 +56,108 @@ Item {
         spacing: Tokens.spacing.medium
         visible: !placeholder.active
 
-        ColumnLayout {
-            id: mainColumn
+        RowLayout {
+            id: heroRow
 
             Layout.fillWidth: true
             spacing: Tokens.spacing.medium
+            visible: cpuCard.active || gpuCard.active || npuCard.active
 
-            RowLayout {
-                spacing: Tokens.spacing.medium
-                visible: cpuCard.active || gpuCard.active
+            WrappedLoader {
+                id: cpuCard
 
-                WrappedLoader {
-                    id: cpuCard
+                active: Config.dashboard.performance.showCpu
 
-                    active: Config.dashboard.performance.showCpu
+                sourceComponent: HeroCard {
+                    icon: "memory"
+                    label: Tr.tr("CPU")
+                    subLabel: Cpu.name
+                    usage: Cpu.percentage
+                    temperature: Cpu.temperature
+                    accent: Colours.palette.m3primary
 
-                    sourceComponent: HeroCard {
-                        icon: "memory"
-                        label: Tr.tr("CPU")
-                        subLabel: Cpu.name
-                        usage: Cpu.percentage
-                        temperature: Cpu.temperature
-                        accent: Colours.palette.m3primary
-
-                        ServiceRef {
-                            service: Cpu
-                        }
-                    }
-                }
-
-                WrappedLoader {
-                    id: gpuCard
-
-                    active: Config.dashboard.performance.showGpu && Gpu.type !== GpuType.None
-
-                    sourceComponent: HeroCard {
-                        icon: "desktop_windows"
-                        label: Tr.tr("GPU")
-                        subLabel: Gpu.name || (Gpu.detecting ? Tr.tr("Detecting GPU...") : Tr.trCtx("None", "GPU name"))
-                        usage: Gpu.percentage
-                        temperature: Gpu.temperature
-                        accent: Colours.palette.m3secondary
-
-                        ServiceRef {
-                            service: Gpu
-                        }
+                    ServiceRef {
+                        service: Cpu
                     }
                 }
             }
 
-            RowLayout {
-                spacing: Tokens.spacing.medium
-                visible: storageCard.active || networkCard.active || memoryCard.active
+            WrappedLoader {
+                id: gpuCard
 
-                WrappedLoader {
-                    id: storageCard
+                active: Config.dashboard.performance.showGpu && Gpu.type !== GpuType.None
 
-                    active: Config.dashboard.performance.showStorage
-                    sourceComponent: StorageCard {}
+                sourceComponent: HeroCard {
+                    icon: "desktop_windows"
+                    label: Tr.tr("GPU")
+                    subLabel: Gpu.name || (Gpu.detecting ? Tr.tr("Detecting GPU...") : Tr.trCtx("None", "GPU name"))
+                    usage: Gpu.percentage
+                    temperature: Gpu.temperature
+                    accent: Colours.palette.m3secondary
+
+                    ServiceRef {
+                        service: Gpu
+                    }
                 }
+            }
 
-                WrappedLoader {
-                    id: networkCard
+            WrappedLoader {
+                id: npuCard
 
-                    active: Config.dashboard.performance.showNetwork
-                    sourceComponent: NetworkCard {}
-                }
+                active: Npu.available
 
-                WrappedLoader {
-                    id: memoryCard
+                sourceComponent: HeroCard {
+                    icon: "neurology"
+                    label: Tr.tr("NPU")
+                    subLabel: Npu.name
+                    usage: Npu.percentage
+                    accent: Colours.palette.m3tertiary
 
-                    active: Config.dashboard.performance.showMemory
-                    sourceComponent: MemoryCard {}
+                    detailIcon: "speed"
+                    detailText: Npu.freqText
+                    detailSubText: Npu.maxFreqText
+                    detailProgress: Npu.freqRatio
+                    detailIndeterminate: isNaN(Npu.percentage)
+
+                    Component.onCompleted: Npu.ref()
+                    Component.onDestruction: Npu.unref()
                 }
             }
         }
 
-        WrappedLoader {
-            Layout.fillWidth: false
-            active: UPower.displayDevice.isLaptopBattery && Config.dashboard.performance.showBattery
-            sourceComponent: BatteryTank {}
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Tokens.spacing.medium
+            visible: storageCard.active || networkCard.active || memoryCard.active || batteryCard.active
+
+            WrappedLoader {
+                id: storageCard
+
+                active: Config.dashboard.performance.showStorage
+                sourceComponent: StorageCard {}
+            }
+
+            WrappedLoader {
+                id: networkCard
+
+                active: Config.dashboard.performance.showNetwork
+                sourceComponent: NetworkCard {}
+            }
+
+            WrappedLoader {
+                id: memoryCard
+
+                active: Config.dashboard.performance.showMemory
+                sourceComponent: MemoryCard {}
+            }
+
+            WrappedLoader {
+                id: batteryCard
+
+                Layout.fillWidth: !storageCard.active && !networkCard.active && !memoryCard.active
+                active: UPower.displayDevice.isLaptopBattery && Config.dashboard.performance.showBattery
+                sourceComponent: BatteryTank {}
+            }
         }
     }
 

@@ -1,0 +1,3 @@
+# Automatically switch power-profiles-daemon profile on AC plug/unplug
+SUBSYSTEM=="power_supply", ENV{POWER_SUPPLY_TYPE}=="Mains", ENV{POWER_SUPPLY_ONLINE}=="0", RUN+="/usr/sbin/powerprofilesctl set power-saver"
+SUBSYSTEM=="power_supply", ENV{POWER_SUPPLY_TYPE}=="Mains", ENV{POWER_SUPPLY_ONLINE}=="1", RUN+="/usr/sbin/powerprofilesctl set balanced"

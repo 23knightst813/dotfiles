@@ -1,0 +1,2131 @@
+#!/usr/bin/env python3
+"""
+Void Linux & Caelestia safe update helper for the Nexus Updates page.
+
+Supports:
+  - check                     : Read-only parallel check across Void (xbps),
+                                Caelestia Shell, Caelestia Dots, Caelestia CLI,
+                                and ~/dotfiles symlink protection status.
+  - update <target>           : NDJSON streaming updater for:
+                                all | void | shell | dots | cli
+  - interactive-cli [target]  : Interactive terminal UI for `foot`, supporting
+                                fingerprint or password sudo + IPC UI refresh.
+  - restore-backup <path>     : Restore a timestamped backup archive.
+  - self-test                 : Isolated /tmp unit test of 3-way merge & rollback.
+"""
+
+from __future__ import annotations
+
+import concurrent.futures
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+HOME = Path.home()
+DOTFILES_DIR = HOME / "dotfiles"
+SHELL_LOCAL_DIR = (
+    DOTFILES_DIR / "quickshell-caelestia" / ".config" / "quickshell" / "caelestia"
+)
+DOTS_LOCAL_DIR = HOME / ".local" / "share" / "caelestia"
+CLI_PYTHON = Path("/opt/caelestia-cli/bin/python3")
+SHELL_VERSION_BIN = Path("/usr/lib/caelestia/version")
+
+CACHE_ROOT = Path(os.environ.get("XDG_CACHE_HOME", str(HOME / ".cache"))) / "caelestia"
+SHELL_MIRROR_DIR = CACHE_ROOT / "upstream-shell.git"
+CLI_MIRROR_DIR = CACHE_ROOT / "upstream-cli.git"
+BACKUP_DIR = CACHE_ROOT / "backups"
+
+SHELL_REPO_URL = "https://github.com/caelestia-dots/shell.git"
+CLI_REPO_URL = "https://github.com/caelestia-dots/cli.git"
+DOTS_REPO_URL = "https://github.com/caelestia-dots/caelestia.git"
+
+SHELL_RUNTIME_PREFIXES = (
+    "components/",
+    "daemons/",
+    "modules/",
+    "services/",
+    "utils/",
+    "assets/",
+)
+SHELL_RUNTIME_FILES = ("shell.qml",)
+
+MAX_BACKUPS = 15
+
+
+# ---------------------------------------------------------------------------
+# Subprocess & NDJSON helpers
+# ---------------------------------------------------------------------------
+
+
+def run_cmd(
+    cmd: List[str],
+    cwd: Optional[Path] = None,
+    timeout: int = 120,
+    env: Optional[Dict[str, str]] = None,
+) -> subprocess.CompletedProcess[str]:
+    merged_env = os.environ.copy()
+    merged_env.setdefault("LC_ALL", "C")
+    if env:
+        merged_env.update(env)
+    return subprocess.run(
+        cmd,
+        cwd=str(cwd) if cwd else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=timeout,
+        env=merged_env,
+    )
+
+
+def run_cmd_bytes(
+    cmd: List[str],
+    cwd: Optional[Path] = None,
+    timeout: int = 60,
+) -> Tuple[int, bytes, str]:
+    proc = subprocess.run(
+        cmd,
+        cwd=str(cwd) if cwd else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=timeout,
+    )
+    return proc.returncode, proc.stdout, proc.stderr.decode("utf-8", errors="replace")
+
+
+def stream_process(
+    cmd: List[str],
+    on_line: Callable[[str], None],
+    cwd: Optional[Path] = None,
+    env: Optional[Dict[str, str]] = None,
+) -> int:
+    merged_env = os.environ.copy()
+    if env:
+        merged_env.update(env)
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(cwd) if cwd else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        env=merged_env,
+    )
+    assert proc.stdout is not None
+    for raw_line in proc.stdout:
+        line = raw_line.rstrip("\r\n")
+        if line:
+            on_line(line)
+    return proc.wait()
+
+
+def emit_ndjson(payload: Dict[str, Any]) -> None:
+    print(json.dumps(payload, ensure_ascii=False), flush=True)
+
+
+def human_bytes(num_bytes: int) -> str:
+    val = float(max(0, num_bytes))
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if val < 1024.0 or unit == "GiB":
+            return f"{val:.1f} {unit}" if unit != "B" else f"{int(val)} B"
+        val /= 1024.0
+    return f"{val:.1f} GiB"
+
+
+def ensure_git_mirror(mirror_dir: Path, url: str) -> Optional[str]:
+    """Ensure a blobless bare git mirror exists and is fetched up to date."""
+    CACHE_ROOT.mkdir(parents=True, exist_ok=True)
+    if not (mirror_dir / "HEAD").exists():
+        if mirror_dir.exists():
+            shutil.rmtree(mirror_dir, ignore_errors=True)
+        res = run_cmd(
+            ["git", "clone", "--bare", "--filter=blob:none", url, str(mirror_dir)],
+            timeout=120,
+        )
+        if res.returncode != 0:
+            return (res.stderr or res.stdout or f"Failed to clone {url}").strip()
+        return None
+
+    res = run_cmd(
+        [
+            "git",
+            "-C",
+            str(mirror_dir),
+            "fetch",
+            "--prune",
+            "origin",
+            "+refs/heads/*:refs/heads/*",
+            "+refs/tags/*:refs/tags/*",
+        ],
+        timeout=90,
+    )
+    if res.returncode != 0:
+        return (res.stderr or res.stdout or f"Failed to fetch {url}").strip()
+    return None
+
+
+def resolve_git_rev(repo_dir: Path, rev_spec: str) -> Optional[str]:
+    res = run_cmd(["git", "-C", str(repo_dir), "rev-parse", "--verify", f"{rev_spec}^{{commit}}"])
+    if res.returncode == 0:
+        return res.stdout.strip()
+    return None
+
+
+def parse_commit_tag(subject: str) -> str:
+    m = re.match(r"^([a-zA-Z]+)(?:\([^)]*\))?!?:", subject.strip())
+    if m:
+        tag = m.group(1).lower()
+        if tag in ("feat", "fix", "perf", "refactor", "chore", "ci", "docs", "sync", "style"):
+            return tag
+    return "commit"
+
+
+def get_commit_list(repo_dir: Path, range_spec: str, limit: int = 30) -> List[Dict[str, Any]]:
+    res = run_cmd(
+        [
+            "git",
+            "-C",
+            str(repo_dir),
+            "log",
+            f"-n{limit}",
+            "--format=%H%x1f%h%x1f%s%x1f%cr%x1f%ct",
+            range_spec,
+        ]
+    )
+    if res.returncode != 0:
+        return []
+    commits: List[Dict[str, Any]] = []
+    for line in res.stdout.splitlines():
+        parts = line.split("\x1f")
+        if len(parts) >= 5:
+            try:
+                ts = int(parts[4])
+            except ValueError:
+                ts = 0
+            commits.append(
+                {
+                    "hash": parts[0],
+                    "shortHash": parts[1],
+                    "subject": parts[2],
+                    "relTime": parts[3],
+                    "timestamp": ts,
+                    "tag": parse_commit_tag(parts[2]),
+                }
+            )
+    return commits
+
+
+# ---------------------------------------------------------------------------
+# Symlink & Custom-Config Protection Audit
+# ---------------------------------------------------------------------------
+
+
+def check_protection_status() -> Dict[str, Any]:
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    expected_links: List[Tuple[str, Path, Path]] = [
+        (
+            "Quickshell Caelestia UI",
+            HOME / ".config" / "quickshell" / "caelestia",
+            SHELL_LOCAL_DIR,
+        ),
+        (
+            "Caelestia shell.json",
+            HOME / ".config" / "caelestia" / "shell.json",
+            DOTFILES_DIR / "caelestia" / ".config" / "caelestia" / "shell.json",
+        ),
+        (
+            "Caelestia cli.json",
+            HOME / ".config" / "caelestia" / "cli.json",
+            DOTFILES_DIR / "caelestia" / ".config" / "caelestia" / "cli.json",
+        ),
+        (
+            "Hyprland shared binds (hypr-user.lua)",
+            HOME / ".config" / "caelestia" / "hypr-user.lua",
+            DOTFILES_DIR / "caelestia" / ".config" / "caelestia" / "hypr-user.lua",
+        ),
+        (
+            "Hyprland variables (hypr-vars.lua)",
+            HOME / ".config" / "caelestia" / "hypr-vars.lua",
+            DOTFILES_DIR / "caelestia" / ".config" / "caelestia" / "hypr-vars.lua",
+        ),
+        (
+            "Hyprland host config (hypr-host.lua)",
+            HOME / ".config" / "caelestia" / "hypr-host.lua",
+            DOTFILES_DIR / "hosts",
+        ),
+        (
+            "Hyprland base config dir",
+            HOME / ".config" / "hypr",
+            DOTS_LOCAL_DIR / "hypr",
+        ),
+    ]
+
+    checks: List[Dict[str, Any]] = []
+    all_healthy = True
+    for label, link_path, expected_prefix in expected_links:
+        is_link = link_path.is_symlink()
+        resolved = link_path.resolve() if link_path.exists() else Path("")
+        exp_resolved = expected_prefix.resolve() if expected_prefix.exists() else expected_prefix
+        ok = is_link and (
+            resolved == exp_resolved or str(resolved).startswith(str(exp_resolved) + "/")
+        )
+        if not ok:
+            all_healthy = False
+        checks.append(
+            {
+                "label": label,
+                "path": str(link_path),
+                "target": str(resolved) if resolved != Path("") else "missing",
+                "ok": ok,
+            }
+        )
+
+    backups: List[Dict[str, Any]] = []
+    for p in sorted(BACKUP_DIR.glob("*.tar.gz"), key=lambda f: f.stat().st_mtime, reverse=True)[:8]:
+        st = p.stat()
+        backups.append(
+            {
+                "name": p.name,
+                "path": str(p),
+                "size": human_bytes(st.st_size),
+                "time": dt.datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M"),
+            }
+        )
+
+    return {
+        "symlinksHealthy": all_healthy,
+        "healthyCount": sum(1 for c in checks if c["ok"]),
+        "totalChecks": len(checks),
+        "checks": checks,
+        "backupDir": str(BACKUP_DIR),
+        "recentBackups": backups,
+    }
+
+
+# ---------------------------------------------------------------------------
+# True 3-Way Merge & Atomic Backup/Rollback Engine
+# ---------------------------------------------------------------------------
+
+
+def is_shell_runtime_path(rel_path: str) -> bool:
+    if rel_path in SHELL_RUNTIME_FILES:
+        return True
+    return any(rel_path.startswith(p) for p in SHELL_RUNTIME_PREFIXES)
+
+
+def git_blob_bytes(repo_dir: Path, rev: str, rel_path: str) -> Optional[bytes]:
+    rc, out, _ = run_cmd_bytes(["git", "-C", str(repo_dir), "show", f"{rev}:{rel_path}"])
+    if rc == 0:
+        return out
+    return None
+
+
+def git_merge_three_bytes(ours: bytes, base: bytes, theirs: bytes) -> Tuple[bool, bytes]:
+    """
+    Perform an in-memory 3-way merge using `git merge-file -p`.
+    Returns (clean_merge, merged_bytes). Never touches target configs.
+    """
+    if b"\x00" in ours or b"\x00" in base or b"\x00" in theirs:
+        if ours == theirs:
+            return True, ours
+        if ours == base:
+            return True, theirs
+        if theirs == base:
+            return True, ours
+        return False, ours
+
+    with tempfile.TemporaryDirectory(prefix="caelestia-merge-") as tmp:
+        tmp_p = Path(tmp)
+        f_ours = tmp_p / "ours"
+        f_base = tmp_p / "base"
+        f_theirs = tmp_p / "theirs"
+        f_ours.write_bytes(ours)
+        f_base.write_bytes(base)
+        f_theirs.write_bytes(theirs)
+
+        rc, merged, _ = run_cmd_bytes(
+            [
+                "git",
+                "merge-file",
+                "-p",
+                "-L",
+                "custom",
+                "-L",
+                "base",
+                "-L",
+                "upstream",
+                str(f_ours),
+                str(f_base),
+                str(f_theirs),
+            ]
+        )
+        return (rc == 0), merged
+
+
+class MergePlan:
+    def __init__(self) -> None:
+        self.clean: bool = True
+        self.writes: Dict[str, bytes] = {}
+        self.deletes: List[str] = []
+        self.auto_merged: List[str] = []
+        self.preserved_custom: List[str] = []
+        self.conflicts: List[str] = []
+
+
+def compute_three_way_plan(
+    upstream_repo: Path,
+    base_rev: str,
+    target_rev: str,
+    local_root: Path,
+    path_filter: Optional[Callable[[str], bool]] = None,
+) -> MergePlan:
+    plan = MergePlan()
+    if base_rev == target_rev:
+        return plan
+
+    diff_res = run_cmd(
+        [
+            "git",
+            "-C",
+            str(upstream_repo),
+            "diff",
+            "--name-status",
+            "--no-renames",
+            base_rev,
+            target_rev,
+        ]
+    )
+    if diff_res.returncode != 0:
+        plan.clean = False
+        plan.conflicts.append(f"git diff failed: {diff_res.stderr.strip()}")
+        return plan
+
+    for raw in diff_res.stdout.splitlines():
+        if not raw.strip():
+            continue
+        parts = raw.split("\t", 1)
+        if len(parts) != 2:
+            continue
+        status = parts[0].strip()
+        rel_path = parts[1].strip()
+        if path_filter and not path_filter(rel_path):
+            continue
+
+        local_file = local_root / rel_path
+        local_exists = local_file.exists()
+
+        if status.startswith("M"):
+            base_b = git_blob_bytes(upstream_repo, base_rev, rel_path)
+            theirs_b = git_blob_bytes(upstream_repo, target_rev, rel_path)
+            if base_b is None or theirs_b is None:
+                plan.clean = False
+                plan.conflicts.append(rel_path)
+                continue
+            if not local_exists:
+                # User intentionally removed file locally; keep it removed
+                plan.preserved_custom.append(rel_path)
+                continue
+            ours_b = local_file.read_bytes()
+            if ours_b == theirs_b:
+                continue
+            if ours_b == base_b:
+                plan.writes[rel_path] = theirs_b
+            else:
+                ok, merged_b = git_merge_three_bytes(ours_b, base_b, theirs_b)
+                if ok:
+                    plan.writes[rel_path] = merged_b
+                    plan.auto_merged.append(rel_path)
+                else:
+                    plan.clean = False
+                    plan.conflicts.append(rel_path)
+
+        elif status.startswith("A"):
+            theirs_b = git_blob_bytes(upstream_repo, target_rev, rel_path)
+            if theirs_b is None:
+                plan.clean = False
+                plan.conflicts.append(rel_path)
+                continue
+            if not local_exists:
+                plan.writes[rel_path] = theirs_b
+            else:
+                ours_b = local_file.read_bytes()
+                if ours_b != theirs_b:
+                    # User already has a custom file at this exact path
+                    plan.clean = False
+                    plan.conflicts.append(rel_path)
+
+        elif status.startswith("D"):
+            if not local_exists:
+                continue
+            base_b = git_blob_bytes(upstream_repo, base_rev, rel_path)
+            ours_b = local_file.read_bytes()
+            if base_b is not None and ours_b == base_b:
+                plan.deletes.append(rel_path)
+            else:
+                # User customized this file; do NOT delete their custom work
+                plan.preserved_custom.append(rel_path)
+
+    return plan
+
+
+def create_backup_archive(
+    component: str,
+    local_root: Path,
+    affected_paths: List[str],
+    from_rev: str,
+    to_rev: str,
+) -> Path:
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    ts = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    archive_path = BACKUP_DIR / f"{component}-{ts}.tar.gz"
+
+    existed_before: List[str] = []
+    created_new: List[str] = []
+    for rel in affected_paths:
+        p = local_root / rel
+        if p.exists():
+            existed_before.append(rel)
+        else:
+            created_new.append(rel)
+
+    manifest = {
+        "component": component,
+        "localRoot": str(local_root),
+        "timestamp": ts,
+        "fromRev": from_rev,
+        "toRev": to_rev,
+        "existedBefore": existed_before,
+        "createdNew": created_new,
+    }
+
+    with tarfile.open(archive_path, "w:gz") as tf:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as mf:
+            json.dump(manifest, mf, indent=2)
+            mf_path = Path(mf.name)
+        try:
+            tf.add(str(mf_path), arcname="manifest.json")
+        finally:
+            mf_path.unlink(missing_ok=True)
+
+        for rel in existed_before:
+            tf.add(str(local_root / rel), arcname=f"files/{rel}")
+
+    # Prune oldest backups beyond MAX_BACKUPS
+    all_archives = sorted(BACKUP_DIR.glob("*.tar.gz"), key=lambda f: f.stat().st_mtime, reverse=True)
+    for old_archive in all_archives[MAX_BACKUPS:]:
+        old_archive.unlink(missing_ok=True)
+
+    return archive_path
+
+
+def restore_backup_archive(archive_path: Path) -> Dict[str, Any]:
+    if not archive_path.exists():
+        return {"ok": False, "error": f"Backup not found: {archive_path}"}
+
+    with tempfile.TemporaryDirectory(prefix="caelestia-restore-") as tmp:
+        tmp_p = Path(tmp)
+        with tarfile.open(archive_path, "r:gz") as tf:
+            tf.extractall(tmp_p, filter="data")
+
+        manifest = json.loads((tmp_p / "manifest.json").read_text(encoding="utf-8"))
+        local_root = Path(manifest["localRoot"])
+
+        for rel in manifest.get("createdNew", []):
+            target = local_root / rel
+            if target.exists():
+                target.unlink()
+
+        for rel in manifest.get("existedBefore", []):
+            src = tmp_p / "files" / rel
+            dst = local_root / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+
+    return {"ok": True, "manifest": manifest}
+
+
+def apply_merge_plan_atomically(
+    component: str,
+    local_root: Path,
+    plan: MergePlan,
+    from_rev: str,
+    to_rev: str,
+) -> Path:
+    if not plan.clean:
+        raise RuntimeError(f"Refusing to apply unclean merge plan: {plan.conflicts}")
+
+    affected = sorted(set(plan.writes.keys()) | set(plan.deletes))
+    backup_path = create_backup_archive(component, local_root, affected, from_rev, to_rev)
+
+    try:
+        for rel, content in plan.writes.items():
+            dst = local_root / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            # Preserve executable mode if file existed or is under scripts/assets
+            old_mode = dst.stat().st_mode if dst.exists() else None
+            tmp_dst = dst.with_name(f".{dst.name}.tmp.{os.getpid()}")
+            tmp_dst.write_bytes(content)
+            if old_mode is not None:
+                os.chmod(tmp_dst, old_mode)
+            elif rel.endswith((".py", ".sh")):
+                os.chmod(tmp_dst, 0o755)
+            os.replace(tmp_dst, dst)
+
+        for rel in plan.deletes:
+            dst = local_root / rel
+            if dst.exists():
+                dst.unlink()
+    except Exception:
+        restore_backup_archive(backup_path)
+        raise
+
+    return backup_path
+
+
+# ---------------------------------------------------------------------------
+# Component Checkers
+# ---------------------------------------------------------------------------
+
+
+def detect_hyprland_version() -> Tuple[Tuple[int, int], str]:
+    res = run_cmd(["xbps-query", "-p", "pkgver", "hyprland"])
+    if res.returncode == 0 and res.stdout.strip():
+        raw = res.stdout.strip()  # e.g. hyprland-0.56.2_5
+        m = re.search(r"hyprland-(\d+)\.(\d+)(?:\.(\d+))?", raw)
+        if m:
+            major, minor = int(m.group(1)), int(m.group(2))
+            ver_str = raw.replace("hyprland-", "")
+            return (major, minor), ver_str
+
+    res = run_cmd(["hyprctl", "version"])
+    if res.returncode == 0:
+        m = re.search(r"Hyprland\s+(\d+)\.(\d+)(?:\.(\d+))?", res.stdout)
+        if m:
+            major, minor = int(m.group(1)), int(m.group(2))
+            patch = m.group(3) or "0"
+            return (major, minor), f"{major}.{minor}.{patch}"
+
+    return (0, 56), "0.56"
+
+
+def check_void_updates() -> Dict[str, Any]:
+    t0 = time.monotonic()
+    res = run_cmd(["xbps-install", "-Mun"], timeout=90)
+    stderr_lines = [
+        ln.strip()
+        for ln in res.stderr.splitlines()
+        if ln.strip() and not ln.strip().startswith("SSL_connect")
+    ]
+    repo_warning = ""
+    for ln in stderr_lines:
+        if "failed to open repository" in ln or "ERROR:" in ln:
+            repo_warning = ln.replace("ERROR: ", "")
+            break
+
+    if res.returncode != 0 and not res.stdout.strip() and res.returncode != 17:
+        # Note: xbps-install returns 0 when up-to-date, or non-zero on fatal db error
+        if "failed" in res.stderr.lower() and not repo_warning:
+            return {
+                "ok": False,
+                "error": (res.stderr or res.stdout or "xbps-install -Mun failed").strip(),
+                "pendingCount": 0,
+                "totalDownloadBytes": 0,
+                "totalDownloadHuman": "0 B",
+                "packages": [],
+                "repoWarning": repo_warning,
+                "xbpsSelfUpdate": False,
+                "hasKernelUpdate": False,
+                "hasHyprlandUpdate": False,
+            }
+
+    raw_rows: List[Tuple[str, str, int]] = []
+    for line in res.stdout.splitlines():
+        parts = line.split()
+        # Format: <pkgver> <action> <arch> <repo> <inst_size> <dl_size>
+        if len(parts) >= 6:
+            pkgver = parts[0]
+            action = parts[1]
+            try:
+                dl_bytes = int(parts[5])
+            except ValueError:
+                dl_bytes = 0
+            raw_rows.append((pkgver, action, dl_bytes))
+
+    packages: List[Dict[str, Any]] = []
+    total_dl = 0
+    xbps_self = False
+    has_kernel = False
+    has_hyprland = False
+
+    for pkgver, action, dl_bytes in raw_rows:
+        total_dl += dl_bytes
+        # Split pkgver into name + new_ver via regex matching xbps pkgver convention (<name>-<ver>_<rev>)
+        m = re.match(r"^(.+)-([^-]+_\d+)$", pkgver)
+        if m:
+            name, new_ver = m.group(1), m.group(2)
+        else:
+            n_res = run_cmd(["xbps-uhelper", "getpkgname", pkgver])
+            v_res = run_cmd(["xbps-uhelper", "getpkgversion", pkgver])
+            name = n_res.stdout.strip() or pkgver
+            new_ver = v_res.stdout.strip() or ""
+
+        old_ver = ""
+        q_res = run_cmd(["xbps-query", "-p", "pkgver", name])
+        if q_res.returncode == 0 and q_res.stdout.strip():
+            installed_pkgver = q_res.stdout.strip()
+            if installed_pkgver.startswith(name + "-"):
+                old_ver = installed_pkgver[len(name) + 1 :]
+
+        if name == "xbps":
+            xbps_self = True
+        if name.startswith("linux") and not name.startswith("linux-headers"):
+            has_kernel = True
+        if name == "hyprland":
+            has_hyprland = True
+
+        packages.append(
+            {
+                "name": name,
+                "pkgver": pkgver,
+                "oldVersion": old_ver,
+                "newVersion": new_ver,
+                "action": action,
+                "downloadBytes": dl_bytes,
+                "downloadHuman": human_bytes(dl_bytes),
+            }
+        )
+
+    return {
+        "ok": True,
+        "error": "",
+        "pendingCount": len(packages),
+        "totalDownloadBytes": total_dl,
+        "totalDownloadHuman": human_bytes(total_dl),
+        "packages": packages,
+        "repoWarning": repo_warning,
+        "xbpsSelfUpdate": xbps_self,
+        "hasKernelUpdate": has_kernel,
+        "hasHyprlandUpdate": has_hyprland,
+        "checkMs": int((time.monotonic() - t0) * 1000),
+    }
+
+
+def count_custom_shell_files(mirror_dir: Path, base_rev: str) -> Tuple[int, int]:
+    """Return (modified_upstream_count, added_custom_only_count) in SHELL_LOCAL_DIR."""
+    if not SHELL_LOCAL_DIR.exists():
+        return (0, 0)
+    res = run_cmd(["git", "-C", str(mirror_dir), "ls-tree", "-r", base_rev])
+    if res.returncode != 0:
+        return (0, 0)
+
+    upstream_blobs: Dict[str, str] = {}
+    for line in res.stdout.splitlines():
+        # <mode> blob <sha>\t<path>
+        tab = line.split("\t", 1)
+        if len(tab) != 2:
+            continue
+        rel_path = tab[1]
+        if not is_shell_runtime_path(rel_path):
+            continue
+        meta = tab[0].split()
+        if len(meta) >= 3:
+            upstream_blobs[rel_path] = meta[2]
+
+    modified = 0
+    added = 0
+    for root_dir, dirs, files in os.walk(SHELL_LOCAL_DIR):
+        dirs[:] = [d for d in dirs if d not in (".git", "__pycache__")]
+        for fname in files:
+            if fname.endswith(".pyc"):
+                continue
+            full_p = Path(root_dir) / fname
+            rel = full_p.relative_to(SHELL_LOCAL_DIR).as_posix()
+            if not is_shell_runtime_path(rel):
+                continue
+            if rel not in upstream_blobs:
+                added += 1
+            else:
+                ho = run_cmd(["git", "hash-object", str(full_p)])
+                if ho.returncode == 0 and ho.stdout.strip() != upstream_blobs[rel]:
+                    modified += 1
+    return (modified, added)
+
+
+def check_shell_updates() -> Dict[str, Any]:
+    hypr_tuple, hypr_str = detect_hyprland_version()
+
+    current_ver = "unknown"
+    current_rev = ""
+    if SHELL_VERSION_BIN.exists():
+        vres = run_cmd([str(SHELL_VERSION_BIN)])
+        if vres.returncode == 0:
+            for ln in vres.stdout.splitlines():
+                if ln.startswith("Version:"):
+                    current_ver = ln.split(":", 1)[1].strip()
+                elif ln.startswith("Git revision:"):
+                    current_rev = ln.split(":", 1)[1].strip()
+
+    if not current_rev:
+        return {
+            "ok": False,
+            "error": "Could not determine installed caelestia-shell git revision",
+            "currentVersion": current_ver,
+            "currentRev": "",
+            "shortCurrentRev": "",
+            "targetRev": "",
+            "shortTargetRev": "",
+            "latestUpstreamRev": "",
+            "commitsBehind": 0,
+            "gatedCommitsCount": 0,
+            "gatedReason": "",
+            "hyprlandVersion": hypr_str,
+            "modifiedCustomCount": 0,
+            "addedCustomCount": 0,
+            "customFileCount": 0,
+            "mergeClean": True,
+            "autoMergedFiles": [],
+            "conflictFiles": [],
+            "commits": [],
+            "gatedCommits": [],
+        }
+
+    err = ensure_git_mirror(SHELL_MIRROR_DIR, SHELL_REPO_URL)
+    if err:
+        return {
+            "ok": False,
+            "error": err,
+            "currentVersion": current_ver,
+            "currentRev": current_rev,
+            "shortCurrentRev": current_rev[:7],
+            "targetRev": current_rev,
+            "shortTargetRev": current_rev[:7],
+            "latestUpstreamRev": "",
+            "commitsBehind": 0,
+            "gatedCommitsCount": 0,
+            "gatedReason": "",
+            "hyprlandVersion": hypr_str,
+            "modifiedCustomCount": 0,
+            "addedCustomCount": 0,
+            "customFileCount": 0,
+            "mergeClean": True,
+            "autoMergedFiles": [],
+            "conflictFiles": [],
+            "commits": [],
+            "gatedCommits": [],
+        }
+
+    latest_rev = resolve_git_rev(SHELL_MIRROR_DIR, "refs/heads/main") or current_rev
+
+    # Scan commits oldest -> newest to enforce Hyprland version compatibility gate
+    rev_list_res = run_cmd(
+        [
+            "git",
+            "-C",
+            str(SHELL_MIRROR_DIR),
+            "log",
+            "--reverse",
+            "--format=%H%x1f%s",
+            f"{current_rev}..{latest_rev}",
+        ]
+    )
+
+    compatible_rev = current_rev
+    gated_from_rev: Optional[str] = None
+    gated_reason = ""
+    all_new_revs: List[Tuple[str, str]] = []
+
+    if rev_list_res.returncode == 0:
+        for line in rev_list_res.stdout.splitlines():
+            if "\x1f" not in line:
+                continue
+            sha, subj = line.split("\x1f", 1)
+            all_new_revs.append((sha, subj))
+
+    for sha, subj in all_new_revs:
+        m = re.search(r"update for Hyprland\s+(\d+)\.(\d+)", subj, re.IGNORECASE)
+        req_ver: Optional[Tuple[int, int]] = None
+        if m:
+            req_ver = (int(m.group(1)), int(m.group(2)))
+        elif hypr_tuple < (0, 57):
+            # Secondary safety check: inspect services/Hypr.qml if touched by this commit
+            hypr_blob = git_blob_bytes(SHELL_MIRROR_DIR, sha, "services/Hypr.qml")
+            if hypr_blob and b"focusedWorkspace?.address" in hypr_blob:
+                req_ver = (0, 57)
+
+        if req_ver and req_ver > hypr_tuple:
+            gated_from_rev = sha
+            gated_reason = (
+                f"Requires Hyprland {req_ver[0]}.{req_ver[1]}+ (installed: {hypr_str})"
+            )
+            break
+        compatible_rev = sha
+
+    compatible_commits = (
+        get_commit_list(SHELL_MIRROR_DIR, f"{current_rev}..{compatible_rev}")
+        if compatible_rev != current_rev
+        else []
+    )
+    gated_commits = (
+        get_commit_list(SHELL_MIRROR_DIR, f"{compatible_rev}..{latest_rev}")
+        if gated_from_rev
+        else []
+    )
+
+    mod_cnt, add_cnt = count_custom_shell_files(SHELL_MIRROR_DIR, current_rev)
+    plan = compute_three_way_plan(
+        SHELL_MIRROR_DIR,
+        current_rev,
+        compatible_rev,
+        SHELL_LOCAL_DIR,
+        path_filter=is_shell_runtime_path,
+    )
+
+    return {
+        "ok": True,
+        "error": "",
+        "currentVersion": current_ver,
+        "currentRev": current_rev,
+        "shortCurrentRev": current_rev[:7],
+        "targetRev": compatible_rev,
+        "shortTargetRev": compatible_rev[:7],
+        "latestUpstreamRev": latest_rev,
+        "shortLatestUpstreamRev": latest_rev[:7],
+        "commitsBehind": len(compatible_commits),
+        "gatedCommitsCount": len(gated_commits),
+        "gatedReason": gated_reason,
+        "hyprlandVersion": hypr_str,
+        "modifiedCustomCount": mod_cnt,
+        "addedCustomCount": add_cnt,
+        "customFileCount": mod_cnt + add_cnt,
+        "mergeClean": plan.clean,
+        "autoMergedFiles": plan.auto_merged,
+        "conflictFiles": plan.conflicts,
+        "commits": compatible_commits,
+        "gatedCommits": gated_commits,
+    }
+
+
+def check_dots_updates() -> Dict[str, Any]:
+    if not (DOTS_LOCAL_DIR / ".git").exists():
+        return {
+            "ok": False,
+            "error": f"Dots repository not found at {DOTS_LOCAL_DIR}",
+            "currentRev": "",
+            "shortCurrentRev": "",
+            "latestRev": "",
+            "shortLatestRev": "",
+            "branch": "",
+            "commitsBehind": 0,
+            "modifiedFiles": [],
+            "mergeClean": True,
+            "conflictFiles": [],
+            "commits": [],
+        }
+
+    fetch_res = run_cmd(["git", "-C", str(DOTS_LOCAL_DIR), "fetch", "origin", "main"], timeout=60)
+    fetch_err = ""
+    if fetch_res.returncode != 0:
+        fetch_err = (fetch_res.stderr or fetch_res.stdout).strip()
+
+    head_rev = resolve_git_rev(DOTS_LOCAL_DIR, "HEAD") or ""
+    latest_rev = resolve_git_rev(DOTS_LOCAL_DIR, "origin/main") or head_rev
+    branch_res = run_cmd(["git", "-C", str(DOTS_LOCAL_DIR), "symbolic-ref", "--short", "-q", "HEAD"])
+    branch = branch_res.stdout.strip() or "detached"
+
+    st_res = run_cmd(["git", "-C", str(DOTS_LOCAL_DIR), "status", "--porcelain"])
+    modified_files: List[str] = []
+    for ln in st_res.stdout.splitlines():
+        if len(ln) >= 4:
+            modified_files.append(ln[3:].strip())
+
+    commits = (
+        get_commit_list(DOTS_LOCAL_DIR, f"{head_rev}..{latest_rev}")
+        if head_rev and latest_rev and head_rev != latest_rev
+        else []
+    )
+
+    plan = (
+        compute_three_way_plan(DOTS_LOCAL_DIR, head_rev, latest_rev, DOTS_LOCAL_DIR)
+        if head_rev and latest_rev and head_rev != latest_rev
+        else MergePlan()
+    )
+
+    return {
+        "ok": fetch_err == "",
+        "error": fetch_err,
+        "currentRev": head_rev,
+        "shortCurrentRev": head_rev[:7],
+        "latestRev": latest_rev,
+        "shortLatestRev": latest_rev[:7],
+        "branch": branch,
+        "commitsBehind": len(commits),
+        "modifiedFiles": modified_files,
+        "mergeClean": plan.clean,
+        "autoMergedFiles": plan.auto_merged,
+        "conflictFiles": plan.conflicts,
+        "commits": commits,
+    }
+
+
+def check_cli_updates() -> Dict[str, Any]:
+    if not CLI_PYTHON.exists():
+        return {
+            "ok": False,
+            "error": f"CLI Python venv not found at {CLI_PYTHON}",
+            "currentVersion": "",
+            "currentRev": "",
+            "shortCurrentRev": "",
+            "latestRev": "",
+            "shortLatestRev": "",
+            "commitsBehind": 0,
+            "commits": [],
+        }
+
+    vres = run_cmd(
+        [str(CLI_PYTHON), "-c", "import importlib.metadata as m; print(m.version('caelestia'))"]
+    )
+    ver_str = vres.stdout.strip() if vres.returncode == 0 else "unknown"
+    short_sha = ""
+    m = re.search(r"\+g([0-9a-f]{7,40})", ver_str)
+    if m:
+        short_sha = m.group(1)
+
+    err = ensure_git_mirror(CLI_MIRROR_DIR, CLI_REPO_URL)
+    if err:
+        return {
+            "ok": False,
+            "error": err,
+            "currentVersion": ver_str,
+            "currentRev": short_sha,
+            "shortCurrentRev": short_sha[:7],
+            "latestRev": "",
+            "shortLatestRev": "",
+            "commitsBehind": 0,
+            "commits": [],
+        }
+
+    latest_rev = resolve_git_rev(CLI_MIRROR_DIR, "refs/heads/main") or ""
+    full_current = resolve_git_rev(CLI_MIRROR_DIR, short_sha) if short_sha else None
+    if not full_current and ver_str and "+g" not in ver_str:
+        # Tagged release e.g. 1.1.3 -> v1.1.3
+        full_current = resolve_git_rev(CLI_MIRROR_DIR, f"v{ver_str}")
+
+    commits: List[Dict[str, str]] = []
+    if full_current and latest_rev and full_current != latest_rev:
+        commits = get_commit_list(CLI_MIRROR_DIR, f"{full_current}..{latest_rev}")
+
+    return {
+        "ok": True,
+        "error": "",
+        "currentVersion": ver_str,
+        "currentRev": full_current or short_sha,
+        "shortCurrentRev": (full_current or short_sha)[:7],
+        "latestRev": latest_rev,
+        "shortLatestRev": latest_rev[:7],
+        "commitsBehind": len(commits),
+        "commits": commits,
+    }
+
+
+def check_dotfiles_repo() -> Dict[str, Any]:
+    if not (DOTFILES_DIR / ".git").exists():
+        return {
+            "ok": False,
+            "error": f"Dotfiles repository not found at {DOTFILES_DIR}",
+            "branch": "",
+            "currentRev": "",
+            "shortCurrentRev": "",
+            "remoteUrl": "",
+            "remoteDisplay": "",
+            "aheadCount": 0,
+            "behindCount": 0,
+            "dirtyCount": 0,
+            "modifiedCount": 0,
+            "untrackedCount": 0,
+            "deletedCount": 0,
+            "changedFiles": [],
+            "recentCommits": [],
+            "suggestedCommitMsg": "",
+            "inSync": True,
+        }
+
+    fetch_res = run_cmd(["git", "-C", str(DOTFILES_DIR), "fetch", "origin"], timeout=45)
+    fetch_warn = ""
+    if fetch_res.returncode != 0:
+        fetch_warn = (fetch_res.stderr or fetch_res.stdout).strip()
+
+    branch_res = run_cmd(["git", "-C", str(DOTFILES_DIR), "symbolic-ref", "--short", "-q", "HEAD"])
+    branch = branch_res.stdout.strip() or "main"
+    head_rev = resolve_git_rev(DOTFILES_DIR, "HEAD") or ""
+
+    rem_res = run_cmd(["git", "-C", str(DOTFILES_DIR), "remote", "get-url", "origin"])
+    remote_url = rem_res.stdout.strip() if rem_res.returncode == 0 else ""
+    remote_display = (
+        remote_url.replace("https://", "")
+        .replace("git@github.com:", "github.com/")
+        .removesuffix(".git")
+    )
+
+    ahead = 0
+    behind = 0
+    ab_res = run_cmd(
+        ["git", "-C", str(DOTFILES_DIR), "rev-list", "--left-right", "--count", f"HEAD...origin/{branch}"]
+    )
+    if ab_res.returncode == 0 and ab_res.stdout.strip():
+        ab_parts = ab_res.stdout.strip().split()
+        if len(ab_parts) == 2:
+            try:
+                ahead = int(ab_parts[0])
+                behind = int(ab_parts[1])
+            except ValueError:
+                pass
+
+    st_res = run_cmd(["git", "-C", str(DOTFILES_DIR), "status", "--porcelain", "-uall"])
+    changed_files: List[Dict[str, str]] = []
+    mod_cnt = 0
+    untracked_cnt = 0
+    del_cnt = 0
+    top_areas: List[str] = []
+
+    for ln in st_res.stdout.splitlines():
+        if len(ln) < 4:
+            continue
+        raw_st = ln[:2].strip() or "M"
+        rel_p = ln[3:].strip()
+        if raw_st == "??":
+            untracked_cnt += 1
+            badge = "A"
+        elif "D" in raw_st:
+            del_cnt += 1
+            badge = "D"
+        else:
+            mod_cnt += 1
+            badge = "M"
+        changed_files.append({"status": badge, "rawStatus": raw_st, "path": rel_p})
+        top_seg = rel_p.split("/", 1)[0].lstrip(".")
+        if top_seg and top_seg not in top_areas:
+            top_areas.append(top_seg)
+
+    hostname = socket.gethostname() or "host"
+    areas_summary = ", ".join(top_areas[:3]) if top_areas else "configs"
+    if len(top_areas) > 3:
+        areas_summary += f" +{len(top_areas) - 3}"
+    suggested_msg = f"sync({hostname}): update {areas_summary}"
+
+    recent_commits = get_commit_list(DOTFILES_DIR, "HEAD", limit=8) if head_rev else []
+    remote_commits = (
+        get_commit_list(DOTFILES_DIR, f"HEAD..origin/{branch}", limit=8)
+        if head_rev and behind > 0
+        else []
+    )
+    dirty_cnt = len(changed_files)
+    in_sync = dirty_cnt == 0 and ahead == 0 and behind == 0
+
+    return {
+        "ok": True,
+        "error": fetch_warn,
+        "branch": branch,
+        "currentRev": head_rev,
+        "shortCurrentRev": head_rev[:7],
+        "remoteUrl": remote_url,
+        "remoteDisplay": remote_display or "GitHub",
+        "aheadCount": ahead,
+        "behindCount": behind,
+        "dirtyCount": dirty_cnt,
+        "modifiedCount": mod_cnt,
+        "untrackedCount": untracked_cnt,
+        "deletedCount": del_cnt,
+        "changedFiles": changed_files,
+        "recentCommits": recent_commits,
+        "remoteCommits": remote_commits,
+        "suggestedCommitMsg": suggested_msg,
+        "inSync": in_sync,
+    }
+
+
+def collect_recent_void_packages(max_batches: int = 8) -> List[Dict[str, Any]]:
+    res = run_cmd(["xbps-query", "-p", "install-date", "-s", ""])
+    if res.returncode != 0:
+        return []
+    parsed: List[Tuple[int, str, str, str]] = []
+    for ln in res.stdout.splitlines():
+        if ": " not in ln:
+            continue
+        pkgver, date_raw = ln.split(": ", 1)
+        date_clean = date_raw.strip()
+        m = re.match(r"^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})", date_clean)
+        if not m:
+            continue
+        dt_str = m.group(1)
+        try:
+            dt_obj = dt.datetime.strptime(dt_str, "%Y-%m-%d %H:%M").replace(
+                tzinfo=dt.timezone.utc
+            )
+            ts = int(dt_obj.timestamp())
+        except ValueError:
+            continue
+        m_pkg = re.match(r"^(.+)-([^-]+_\d+)$", pkgver.strip())
+        name = m_pkg.group(1) if m_pkg else pkgver.strip()
+        ver = m_pkg.group(2) if m_pkg else ""
+        parsed.append((ts, name, ver, dt_str))
+
+    parsed.sort(key=lambda x: x[0], reverse=True)
+
+    # Group packages installed within 5 minutes of each other into a single xbps transaction row
+    batches: List[Dict[str, Any]] = []
+    for ts, name, ver, dt_str in parsed:
+        if batches and abs(batches[-1]["anchorTs"] - ts) <= 300:
+            batches[-1]["names"].append(name)
+            batches[-1]["pkgvers"].append(f"{name}-{ver}" if ver else name)
+        else:
+            if len(batches) >= max_batches:
+                break
+            batches.append(
+                {
+                    "anchorTs": ts,
+                    "dtStr": dt_str,
+                    "names": [name],
+                    "pkgvers": [f"{name}-{ver}" if ver else name],
+                    "firstVer": ver,
+                }
+            )
+
+    items: List[Dict[str, Any]] = []
+    for b in batches:
+        names = b["names"]
+        cnt = len(names)
+        if cnt == 1:
+            ver = b["firstVer"]
+            subj = f"{names[0]} ({ver})" if ver else names[0]
+            badge = ver or "1 pkg"
+        else:
+            # Prefer non-devel/non-libs highlights first
+            highlights = [
+                n for n in names if not n.endswith(("-devel", "-libs", "-32bit", "-doc"))
+            ] or names
+            sample = ", ".join(highlights[:5])
+            rest = cnt - min(len(highlights), 5)
+            subj = f"Updated {cnt} packages: {sample}" + (f" +{rest} more" if rest > 0 else "")
+            badge = f"{cnt} pkgs"
+        items.append(
+            {
+                "component": "void",
+                "componentLabel": "Void xbps",
+                "status": "installed",
+                "tag": "xbps",
+                "shortHash": badge,
+                "subject": subj,
+                "relTime": b["dtStr"],
+                "sortTs": b["anchorTs"],
+            }
+        )
+    return items
+
+
+def is_noise_ci_commit(subject: str) -> bool:
+    s = subject.strip().lower()
+    return s.startswith("chore(nix): update flake inputs")
+
+
+def build_unified_changelog(
+    void_info: Dict[str, Any],
+    shell_info: Dict[str, Any],
+    dots_info: Dict[str, Any],
+    cli_info: Dict[str, Any],
+    dotfiles_info: Dict[str, Any],
+) -> List[Dict[str, Any]]:
+    now_ts = int(time.time())
+    entries: List[Dict[str, Any]] = []
+
+    # 1. Pending updates (always float to top)
+    for idx, pkg in enumerate(void_info.get("packages", [])):
+        ver_arrow = (
+            f"{pkg['oldVersion']} → {pkg['newVersion']}"
+            if pkg.get("oldVersion")
+            else pkg.get("newVersion", "")
+        )
+        entries.append(
+            {
+                "component": "void",
+                "componentLabel": "Void xbps",
+                "status": "pending",
+                "tag": "pending",
+                "shortHash": pkg.get("downloadHuman", ""),
+                "subject": f"{pkg['name']} ({ver_arrow})",
+                "relTime": "Ready to install",
+                "sortTs": now_ts + 10000 - idx,
+            }
+        )
+
+    for comp_key, comp_lbl, info in (
+        ("shell", "Shell", shell_info),
+        ("dots", "Dots", dots_info),
+        ("cli", "CLI", cli_info),
+    ):
+        for c in info.get("commits", []):
+            entries.append(
+                {
+                    "component": comp_key,
+                    "componentLabel": comp_lbl,
+                    "status": "pending",
+                    "tag": c.get("tag", "commit"),
+                    "shortHash": c.get("shortHash", ""),
+                    "subject": c.get("subject", ""),
+                    "relTime": f"Incoming · {c.get('relTime', '')}",
+                    "sortTs": now_ts + 5000 + int(c.get("timestamp", 0) % 1000),
+                }
+            )
+
+    # 2. Gated Shell commits (visible under Pending/Gated & Shell)
+    for c in shell_info.get("gatedCommits", []):
+        entries.append(
+            {
+                "component": "shell",
+                "componentLabel": "Shell",
+                "status": "gated",
+                "tag": "gated",
+                "shortHash": c.get("shortHash", ""),
+                "subject": c.get("subject", ""),
+                "relTime": f"Hyprland 0.57+ · {c.get('relTime', '')}",
+                "sortTs": int(c.get("timestamp", 0)),
+            }
+        )
+
+    # 3. Recently installed commits across Shell, Dots, CLI, and user's ~/dotfiles
+    if shell_info.get("currentRev") and (SHELL_MIRROR_DIR / "HEAD").exists():
+        for c in get_commit_list(SHELL_MIRROR_DIR, shell_info["currentRev"], limit=14):
+            entries.append(
+                {
+                    "component": "shell",
+                    "componentLabel": "Shell",
+                    "status": "installed",
+                    "tag": c.get("tag", "commit"),
+                    "shortHash": c.get("shortHash", ""),
+                    "subject": c.get("subject", ""),
+                    "relTime": c.get("relTime", ""),
+                    "sortTs": int(c.get("timestamp", 0)),
+                }
+            )
+
+    if dots_info.get("currentRev") and (DOTS_LOCAL_DIR / ".git").exists():
+        for c in get_commit_list(DOTS_LOCAL_DIR, dots_info["currentRev"], limit=10):
+            entries.append(
+                {
+                    "component": "dots",
+                    "componentLabel": "Dots",
+                    "status": "installed",
+                    "tag": c.get("tag", "commit"),
+                    "shortHash": c.get("shortHash", ""),
+                    "subject": c.get("subject", ""),
+                    "relTime": c.get("relTime", ""),
+                    "sortTs": int(c.get("timestamp", 0)),
+                }
+            )
+
+    if cli_info.get("currentRev") and (CLI_MIRROR_DIR / "HEAD").exists():
+        for c in get_commit_list(CLI_MIRROR_DIR, cli_info["currentRev"], limit=10):
+            entries.append(
+                {
+                    "component": "cli",
+                    "componentLabel": "CLI",
+                    "status": "installed",
+                    "tag": c.get("tag", "commit"),
+                    "shortHash": c.get("shortHash", ""),
+                    "subject": c.get("subject", ""),
+                    "relTime": c.get("relTime", ""),
+                    "sortTs": int(c.get("timestamp", 0)),
+                }
+            )
+
+    for c in dotfiles_info.get("recentCommits", [])[:6]:
+        entries.append(
+            {
+                "component": "dotfiles",
+                "componentLabel": "My Dotfiles",
+                "status": "installed",
+                "tag": c.get("tag", "sync"),
+                "shortHash": c.get("shortHash", ""),
+                "subject": c.get("subject", ""),
+                "relTime": c.get("relTime", ""),
+                "sortTs": int(c.get("timestamp", 0)),
+            }
+        )
+
+    # 4. Recent Void Linux xbps package update batches
+    entries.extend(collect_recent_void_packages(max_batches=8))
+
+    entries = [e for e in entries if not is_noise_ci_commit(e.get("subject", ""))]
+    entries.sort(key=lambda e: e.get("sortTs", 0), reverse=True)
+    return entries[:60]
+
+
+def check_all() -> Dict[str, Any]:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+        f_void = pool.submit(check_void_updates)
+        f_shell = pool.submit(check_shell_updates)
+        f_dots = pool.submit(check_dots_updates)
+        f_cli = pool.submit(check_cli_updates)
+        f_dotfiles = pool.submit(check_dotfiles_repo)
+
+        void_info = f_void.result()
+        shell_info = f_shell.result()
+        dots_info = f_dots.result()
+        cli_info = f_cli.result()
+        dotfiles_info = f_dotfiles.result()
+
+    protection_info = check_protection_status()
+    changelog = build_unified_changelog(void_info, shell_info, dots_info, cli_info, dotfiles_info)
+    now_str = dt.datetime.now().strftime("%H:%M:%S")
+
+    return {
+        "ok": True,
+        "checkedAt": now_str,
+        "void": void_info,
+        "shell": shell_info,
+        "dots": dots_info,
+        "cli": cli_info,
+        "dotfiles": dotfiles_info,
+        "protection": protection_info,
+        "changelog": changelog,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Component Updaters (Streaming NDJSON or Interactive Terminal)
+# ---------------------------------------------------------------------------
+
+
+class UpdateReporter:
+    def __init__(self, ndjson: bool = True) -> None:
+        self.ndjson = ndjson
+
+    def stage(
+        self,
+        component: str,
+        stage: str,
+        message: str,
+        awaiting_auth: bool = False,
+    ) -> None:
+        if self.ndjson:
+            emit_ndjson(
+                {
+                    "type": "stage",
+                    "component": component,
+                    "stage": stage,
+                    "message": message,
+                    "awaitingAuth": awaiting_auth,
+                }
+            )
+        else:
+            prefix = "\033[1;33m[AUTH]\033[0m" if awaiting_auth else "\033[1;36m[::]\033[0m"
+            print(f"{prefix} [{component.upper()}] {message}", flush=True)
+
+    def log(self, line: str) -> None:
+        if self.ndjson:
+            emit_ndjson({"type": "log", "line": line})
+        else:
+            print(f"  {line}", flush=True)
+
+    def conflict(self, component: str, files: List[str], message: str) -> None:
+        if self.ndjson:
+            emit_ndjson(
+                {
+                    "type": "conflict",
+                    "component": component,
+                    "files": files,
+                    "message": message,
+                }
+            )
+        else:
+            print(f"\033[1;31m[CONFLICT]\033[0m [{component.upper()}] {message}", flush=True)
+            for f in files:
+                print(f"    - {f}", flush=True)
+
+
+def authorize_sudo(reporter: UpdateReporter, component: str) -> bool:
+    # Fast check if sudo timestamp is already cached
+    fast = subprocess.run(["sudo", "-n", "true"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if fast.returncode == 0:
+        return True
+
+    reporter.stage(
+        component,
+        "auth",
+        "Touch fingerprint reader to authorize sudo…",
+        awaiting_auth=True,
+    )
+    reporter.log("Waiting for sudo authorization (fingerprint / PAM)…")
+    if reporter.ndjson:
+        res = subprocess.run(["sudo", "-v"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if res.stdout.strip():
+            for ln in res.stdout.splitlines():
+                reporter.log(ln)
+        ok = res.returncode == 0
+    else:
+        res_cli = subprocess.run(["sudo", "-v"])
+        ok = res_cli.returncode == 0
+
+    if not ok:
+        reporter.log("ERROR: sudo authorization failed or timed out.")
+    else:
+        reporter.stage(component, "authorized", "Authorization granted.", awaiting_auth=False)
+    return ok
+
+
+def run_update_void(reporter: UpdateReporter) -> Tuple[bool, bool, str]:
+    """Returns (ok, reboot_recommended, error_msg)."""
+    reporter.stage("void", "checking", "Checking Void Linux package repositories…")
+    info = check_void_updates()
+    if info["pendingCount"] == 0:
+        reporter.log("Void Linux packages are already up to date.")
+        return True, False, ""
+
+    if not authorize_sudo(reporter, "void"):
+        return False, False, "Sudo authorization failed"
+
+    if info.get("xbpsSelfUpdate"):
+        reporter.stage("void", "xbps-self", "Updating xbps package manager first…")
+        rc = stream_process(["sudo", "xbps-install", "-Suy", "xbps"], reporter.log)
+        if rc != 0:
+            return False, False, f"xbps self-update failed (exit {rc})"
+
+    reporter.stage(
+        "void",
+        "installing",
+        f"Updating {info['pendingCount']} Void packages ({info['totalDownloadHuman']})…",
+    )
+    rc = stream_process(["sudo", "xbps-install", "-Suy"], reporter.log)
+    if rc != 0:
+        return False, False, f"xbps-install -Suy exited with code {rc}"
+
+    reporter.log("Void Linux system update completed successfully.")
+    return True, bool(info.get("hasKernelUpdate")), ""
+
+
+def run_update_dots(reporter: UpdateReporter) -> Tuple[bool, str]:
+    reporter.stage("dots", "checking", "Fetching Caelestia dotfiles (caelestia-dots/caelestia)…")
+    info = check_dots_updates()
+    if not info["ok"]:
+        return False, info["error"] or "Failed to fetch Caelestia dots"
+
+    head_rev = info["currentRev"]
+    latest_rev = info["latestRev"]
+    if head_rev == latest_rev:
+        reporter.log(f"Caelestia dots already at latest main ({info['shortCurrentRev']}).")
+        return True, ""
+
+    reporter.stage("dots", "merging", "Pre-checking 3-way merge against local edits…")
+    plan = compute_three_way_plan(DOTS_LOCAL_DIR, head_rev, latest_rev, DOTS_LOCAL_DIR)
+    if not plan.clean:
+        msg = "3-way merge conflict detected in Caelestia dots; update aborted with zero changes."
+        reporter.conflict("dots", plan.conflicts, msg)
+        return False, msg
+
+    # Capture locally modified files (even ones upstream didn't touch) so checkout doesn't clobber them
+    st_res = run_cmd(["git", "-C", str(DOTS_LOCAL_DIR), "diff", "--name-only", "HEAD"])
+    local_mod_files = [ln.strip() for ln in st_res.stdout.splitlines() if ln.strip()]
+    saved_local_blobs: Dict[str, bytes] = {}
+    for rel in local_mod_files:
+        p = DOTS_LOCAL_DIR / rel
+        if p.exists():
+            # If upstream ALSO touched it, plan.writes[rel] holds the 3-way merged version!
+            saved_local_blobs[rel] = plan.writes.get(rel, p.read_bytes())
+
+    backup_path = create_backup_archive(
+        "dots",
+        DOTS_LOCAL_DIR,
+        sorted(set(local_mod_files) | set(plan.writes.keys())),
+        head_rev,
+        latest_rev,
+    )
+    reporter.log(f"Saved pre-update snapshot to {backup_path}")
+
+    try:
+        rc_co = run_cmd(
+            ["git", "-C", str(DOTS_LOCAL_DIR), "checkout", "-f", "-B", "main", "origin/main"]
+        )
+        if rc_co.returncode != 0:
+            raise RuntimeError((rc_co.stderr or rc_co.stdout).strip())
+
+        for rel, content in saved_local_blobs.items():
+            dst = DOTS_LOCAL_DIR / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(content)
+            reporter.log(f"Preserved local customization: {rel}")
+    except Exception as exc:
+        reporter.log(f"Error updating dots ({exc}); rolling back from {backup_path}…")
+        run_cmd(["git", "-C", str(DOTS_LOCAL_DIR), "checkout", "-f", head_rev])
+        restore_backup_archive(backup_path)
+        return False, f"Dots update failed and was rolled back: {exc}"
+
+    # Verify stowed symlinks remain untouched
+    prot = check_protection_status()
+    if not prot["symlinksHealthy"]:
+        reporter.log("WARNING: One or more ~/.config symlinks reported non-default targets.")
+
+    # Reload Hyprland config gently if running
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        run_cmd(["hyprctl", "reload"])
+        reporter.log("Reloaded Hyprland configuration.")
+
+    reporter.log(f"Updated Caelestia dots: {head_rev[:7]} -> {latest_rev[:7]}")
+    return True, ""
+
+
+def run_update_cli(reporter: UpdateReporter) -> Tuple[bool, str]:
+    reporter.stage("cli", "checking", "Checking Caelestia CLI updates…")
+    info = check_cli_updates()
+    if not info["ok"]:
+        return False, info["error"] or "Failed to check Caelestia CLI"
+
+    if info["commitsBehind"] == 0 and info["currentRev"] and info["currentRev"].startswith(info["shortLatestRev"]):
+        reporter.log(f"Caelestia CLI already up to date ({info['currentVersion']}).")
+        return True, ""
+
+    if not authorize_sudo(reporter, "cli"):
+        return False, "Sudo authorization failed"
+
+    reporter.stage("cli", "installing", "Building & upgrading /opt/caelestia-cli wheel…")
+    rc = stream_process(
+        [
+            "sudo",
+            str(CLI_PYTHON),
+            "-m",
+            "pip",
+            "install",
+            "--upgrade",
+            "--no-cache-dir",
+            f"git+{CLI_REPO_URL}",
+        ],
+        reporter.log,
+    )
+    if rc != 0:
+        return False, f"pip upgrade exited with code {rc}"
+
+    reporter.log("Caelestia CLI upgraded successfully.")
+    return True, ""
+
+
+def run_update_shell(reporter: UpdateReporter) -> Tuple[bool, bool, str]:
+    """Returns (ok, shell_restart_required, error_msg)."""
+    reporter.stage("shell", "checking", "Checking Caelestia Shell & Hyprland compatibility…")
+    info = check_shell_updates()
+    if not info["ok"]:
+        return False, False, info["error"] or "Failed to check Caelestia Shell"
+
+    current_rev = info["currentRev"]
+    target_rev = info["targetRev"]
+
+    if current_rev == target_rev:
+        if info["gatedCommitsCount"] > 0:
+            reporter.log(
+                f"Caelestia Shell is at latest compatible commit ({info['shortCurrentRev']}). "
+                f"{info['gatedCommitsCount']} newer commit(s) gated: {info['gatedReason']}."
+            )
+        else:
+            reporter.log(f"Caelestia Shell is already up to date ({info['shortCurrentRev']}).")
+        return True, False, ""
+
+    reporter.stage("shell", "merging", "Validating 3-way merge against custom QML files in ~/dotfiles…")
+    plan = compute_three_way_plan(
+        SHELL_MIRROR_DIR,
+        current_rev,
+        target_rev,
+        SHELL_LOCAL_DIR,
+        path_filter=is_shell_runtime_path,
+    )
+    if not plan.clean:
+        msg = (
+            "3-way merge conflict detected against custom QML files; "
+            "aborted before modifying any files."
+        )
+        reporter.conflict("shell", plan.conflicts, msg)
+        return False, False, msg
+
+    if not authorize_sudo(reporter, "shell"):
+        return False, False, "Sudo authorization failed"
+
+    build_root = Path(tempfile.mkdtemp(prefix="caelestia-shell-build-"))
+    src_dir = build_root / "src"
+    bld_dir = build_root / "build"
+    unused_qsconf = build_root / "unused-qsconf"
+
+    try:
+        reporter.stage("shell", "checkout", f"Preparing caelestia-shell source at {target_rev[:7]}…")
+        rc_clone = stream_process(
+            ["git", "clone", "--quiet", str(SHELL_MIRROR_DIR), str(src_dir)],
+            reporter.log,
+        )
+        if rc_clone != 0:
+            return False, False, "Failed to clone cached shell repository"
+
+        rc_co = run_cmd(["git", "-C", str(src_dir), "checkout", "-q", target_rev])
+        if rc_co.returncode != 0:
+            return False, False, f"Failed to checkout {target_rev[:7]}: {rc_co.stderr.strip()}"
+
+        reporter.stage("shell", "configuring", "Configuring CMake build (Ninja, Release)…")
+        rc_cfg = stream_process(
+            [
+                "cmake",
+                "-B",
+                str(bld_dir),
+                "-G",
+                "Ninja",
+                "-DCMAKE_BUILD_TYPE=Release",
+                "-DCMAKE_INSTALL_PREFIX=/usr",
+                "-DINSTALL_LIBDIR=lib/caelestia",
+                "-DINSTALL_QMLDIR=lib/qt6/qml",
+                f"-DINSTALL_QSCONFDIR={unused_qsconf}",
+                str(src_dir),
+            ],
+            reporter.log,
+        )
+        if rc_cfg != 0:
+            return False, False, "CMake configuration failed"
+
+        reporter.stage("shell", "building", "Compiling Caelestia C++ QML plugin…")
+
+        def on_ninja_line(ln: str) -> None:
+            reporter.log(ln)
+            m_prog = re.match(r"^\[(\d+/\d+)\]\s+(.+)$", ln)
+            if m_prog:
+                reporter.stage(
+                    "shell",
+                    "building",
+                    f"Compiling C++ plugin [{m_prog.group(1)}]…",
+                )
+
+        rc_bld = stream_process(["cmake", "--build", str(bld_dir)], on_ninja_line)
+        if rc_bld != 0:
+            return False, False, "C++ QML plugin build failed (system untouched)"
+
+        # Keep sudo alive in case compilation took >1-2 minutes
+        if not authorize_sudo(reporter, "shell"):
+            return False, False, "Sudo authorization expired before plugin install"
+
+        reporter.stage("shell", "installing", "Installing C++ QML plugin to /usr/lib/qt6/qml/Caelestia…")
+        rc_inst = stream_process(["sudo", "cmake", "--install", str(bld_dir)], reporter.log)
+        if rc_inst != 0:
+            return False, False, f"cmake --install failed (exit {rc_inst})"
+
+        reporter.stage("shell", "applying-qml", "Applying verified 3-way merged QML changes to ~/dotfiles…")
+        backup_path = apply_merge_plan_atomically(
+            "shell",
+            SHELL_LOCAL_DIR,
+            plan,
+            current_rev,
+            target_rev,
+        )
+        reporter.log(f"Saved pre-merge QML backup to {backup_path}")
+        if plan.auto_merged:
+            reporter.log(f"Cleanly 3-way merged custom files: {', '.join(plan.auto_merged)}")
+        if plan.preserved_custom:
+            reporter.log(f"Preserved custom files: {', '.join(plan.preserved_custom)}")
+
+        # Clean up root-owned dummy qsconf inside build_root before rmtree
+        if unused_qsconf.exists():
+            subprocess.run(["sudo", "rm", "-rf", str(unused_qsconf)], check=False)
+
+        reporter.log(
+            f"Caelestia Shell updated ({current_rev[:7]} -> {target_rev[:7]}). "
+            "Click 'Restart Shell' to load the new plugin & QML."
+        )
+        return True, True, ""
+    finally:
+        shutil.rmtree(build_root, ignore_errors=True)
+
+
+def run_sync_dotfiles(
+    reporter: UpdateReporter,
+    commit_msg: str = "",
+) -> Tuple[bool, str]:
+    reporter.stage("dotfiles", "checking", "Checking ~/dotfiles status & GitHub remote…")
+    info = check_dotfiles_repo()
+    if not info.get("ok"):
+        return False, info.get("error") or "Dotfiles repo unavailable"
+
+    branch = info["branch"] or "main"
+    changed_paths = [c["path"] for c in info.get("changedFiles", []) if c["status"] != "D"]
+
+    # Step 1: Backup & commit uncommitted changes if working tree is dirty
+    if info["dirtyCount"] > 0:
+        if changed_paths:
+            bkp = create_backup_archive(
+                "dotfiles-sync",
+                DOTFILES_DIR,
+                changed_paths,
+                info["currentRev"] or "HEAD",
+                "working-tree",
+            )
+            reporter.log(f"Saved pre-sync working tree snapshot to {bkp}")
+
+        msg = commit_msg.strip() or info.get("suggestedCommitMsg") or "sync: update dotfiles"
+        reporter.stage("dotfiles", "committing", f"Staging & committing {info['dirtyCount']} file(s)…")
+        rc_add = stream_process(["git", "-C", str(DOTFILES_DIR), "add", "-A"], reporter.log)
+        if rc_add != 0:
+            return False, "git add -A failed in ~/dotfiles"
+
+        rc_commit = stream_process(
+            ["git", "-C", str(DOTFILES_DIR), "commit", "-m", msg],
+            reporter.log,
+        )
+        if rc_commit != 0:
+            return False, "git commit failed in ~/dotfiles"
+
+    # Re-check ahead/behind against origin/<branch>
+    ab_res = run_cmd(
+        ["git", "-C", str(DOTFILES_DIR), "rev-list", "--left-right", "--count", f"HEAD...origin/{branch}"]
+    )
+    ahead, behind = 0, 0
+    if ab_res.returncode == 0 and ab_res.stdout.strip():
+        parts = ab_res.stdout.strip().split()
+        if len(parts) == 2:
+            ahead, behind = int(parts[0]), int(parts[1])
+
+    # Step 2: Pull --rebase if GitHub has newer commits (e.g. from another machine)
+    if behind > 0:
+        reporter.stage(
+            "dotfiles",
+            "pulling",
+            f"Rebasing onto {behind} remote commit(s) from origin/{branch}…",
+        )
+        rc_pull = stream_process(
+            ["git", "-C", str(DOTFILES_DIR), "pull", "--rebase", "origin", branch],
+            reporter.log,
+        )
+        if rc_pull != 0:
+            # Abort rebase immediately so live stowed configs never contain conflict markers
+            conf_res = run_cmd(
+                ["git", "-C", str(DOTFILES_DIR), "diff", "--name-only", "--diff-filter=U"]
+            )
+            conf_files = [ln.strip() for ln in conf_res.stdout.splitlines() if ln.strip()]
+            run_cmd(["git", "-C", str(DOTFILES_DIR), "rebase", "--abort"])
+            msg = (
+                f"Rebase conflict with origin/{branch}; aborted rebase cleanly so ~/dotfiles "
+                "remains intact."
+            )
+            reporter.conflict("dotfiles", conf_files or ["origin/" + branch], msg)
+            return False, msg
+
+        # Recompute ahead count after rebase
+        ab_res2 = run_cmd(
+            ["git", "-C", str(DOTFILES_DIR), "rev-list", "--left-right", "--count", f"HEAD...origin/{branch}"]
+        )
+        if ab_res2.returncode == 0 and len(ab_res2.stdout.split()) == 2:
+            ahead = int(ab_res2.stdout.split()[0])
+
+    # Step 3: Push to GitHub if local branch is ahead
+    if ahead > 0:
+        reporter.stage(
+            "dotfiles",
+            "pushing",
+            f"Pushing {ahead} commit(s) to {info['remoteDisplay']} ({branch})…",
+        )
+        rc_push = stream_process(
+            ["git", "-C", str(DOTFILES_DIR), "push", "origin", branch],
+            reporter.log,
+        )
+        if rc_push != 0:
+            return False, f"git push to origin/{branch} failed (exit {rc_push})"
+        reporter.log(f"Successfully pushed ~/dotfiles to {info['remoteDisplay']} ({branch}).")
+    elif info["dirtyCount"] == 0 and behind == 0:
+        reporter.log(f"~/dotfiles is already completely synced with {info['remoteDisplay']} ({branch}).")
+
+    return True, ""
+
+
+def run_sync_dotfiles_pipeline(commit_msg: str = "", ndjson: bool = True) -> int:
+    reporter = UpdateReporter(ndjson=ndjson)
+    ok, err = run_sync_dotfiles(reporter, commit_msg=commit_msg)
+    reporter.stage("dotfiles", "refreshing", "Refreshing repository status…")
+    final_state = check_all()
+
+    if ndjson:
+        emit_ndjson(
+            {
+                "type": "done",
+                "action": "sync-dotfiles",
+                "ok": ok,
+                "error": err,
+                "needsShellRestart": False,
+                "needsReboot": False,
+                "state": final_state,
+            }
+        )
+    else:
+        print()
+        if ok:
+            print("\033[1;32m✔ ~/dotfiles synced with GitHub!\033[0m")
+        else:
+            print(f"\033[1;31m✘ Dotfiles sync stopped:\033[0m {err}")
+    return 0 if ok else 1
+
+
+def run_update_pipeline(target: str, ndjson: bool = True) -> int:
+    reporter = UpdateReporter(ndjson=ndjson)
+    valid_targets = ("all", "void", "dots", "cli", "shell")
+    if target not in valid_targets:
+        err = f"Invalid update target '{target}'. Expected one of {valid_targets}."
+        if ndjson:
+            emit_ndjson({"type": "done", "ok": False, "error": err})
+        else:
+            print(f"Error: {err}", file=sys.stderr)
+        return 1
+
+    # Order guarantees Void updates Hyprland before Shell checks its Hyprland version gate
+    steps = ["void", "dots", "cli", "shell"] if target == "all" else [target]
+
+    overall_ok = True
+    errors: List[str] = []
+    needs_shell_restart = False
+    needs_reboot = False
+
+    for step in steps:
+        if step == "void":
+            ok, reb, err = run_update_void(reporter)
+            needs_reboot = needs_reboot or reb
+        elif step == "dots":
+            ok, err = run_update_dots(reporter)
+        elif step == "cli":
+            ok, err = run_update_cli(reporter)
+        elif step == "shell":
+            ok, rst, err = run_update_shell(reporter)
+            needs_shell_restart = needs_shell_restart or rst
+        else:
+            ok, err = False, f"Unknown step {step}"
+
+        if not ok:
+            overall_ok = False
+            if err:
+                errors.append(f"{step}: {err}")
+
+    reporter.stage("all", "refreshing", "Refreshing system & repository state…")
+    final_state = check_all()
+    summary_error = "; ".join(errors)
+
+    if ndjson:
+        emit_ndjson(
+            {
+                "type": "done",
+                "ok": overall_ok,
+                "error": summary_error,
+                "needsShellRestart": needs_shell_restart,
+                "needsReboot": needs_reboot,
+                "state": final_state,
+            }
+        )
+    else:
+        print()
+        if overall_ok:
+            print("\033[1;32m✔ Update completed successfully!\033[0m")
+        else:
+            print(f"\033[1;31m✘ Update finished with errors:\033[0m {summary_error}")
+        if needs_shell_restart:
+            print("\033[1;33m! Caelestia Shell was updated — restart shell to apply.\033[0m")
+        if needs_reboot:
+            print("\033[1;33m! Kernel update installed — reboot recommended.\033[0m")
+
+    return 0 if overall_ok else 1
+
+
+def run_interactive_cli(target: str, extra_arg: str = "") -> int:
+    print("\033[1;35m╭──────────────────────────────────────────────────────────╮\033[0m")
+    print("\033[1;35m│       Void Linux & Caelestia Safe Config Updater        │\033[0m")
+    print("\033[1;35m╰──────────────────────────────────────────────────────────╯\033[0m")
+    print(f"Target: \033[1m{target}\033[0m (custom ~/dotfiles configs protected)\n")
+
+    if target == "sync-dotfiles":
+        rc = run_sync_dotfiles_pipeline(commit_msg=extra_arg, ndjson=False)
+    else:
+        rc = run_update_pipeline(target, ndjson=False)
+
+    # Notify running Quickshell Nexus UI via IPC to reload status
+    subprocess.run(
+        ["qs", "-c", "caelestia", "ipc", "call", "updates", "reload"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+
+    print("\nPress \033[1mEnter\033[0m to close this window…", end="", flush=True)
+    try:
+        input()
+    except EOFError:
+        pass
+    return rc
+
+
+# ---------------------------------------------------------------------------
+# Isolated Unit Self-Test (verifies 3-way merge, conflict abort, and rollback)
+# ---------------------------------------------------------------------------
+
+
+def run_self_test() -> Dict[str, Any]:
+    with tempfile.TemporaryDirectory(prefix="caelestia-updater-selftest-") as tmp:
+        tmp_p = Path(tmp)
+        upstream = tmp_p / "upstream"
+        local_dir = tmp_p / "local"
+        upstream.mkdir()
+        (local_dir / "modules").mkdir(parents=True)
+
+        run_cmd(["git", "init", "-q", "-b", "main"], cwd=upstream)
+        run_cmd(["git", "config", "user.email", "test@example.com"], cwd=upstream)
+        run_cmd(["git", "config", "user.name", "Test"], cwd=upstream)
+
+        base_qml = "\n".join([f"line {i}" for i in range(1, 21)]) + "\n"
+        (upstream / "modules").mkdir()
+        (upstream / "modules" / "Test.qml").write_text(base_qml, encoding="utf-8")
+        run_cmd(["git", "add", "."], cwd=upstream)
+        run_cmd(["git", "commit", "-q", "-m", "base"], cwd=upstream)
+        base_rev = resolve_git_rev(upstream, "HEAD") or ""
+
+        # Local user edits line 2 AND has a custom-only file CustomPage.qml
+        local_lines = base_qml.splitlines()
+        local_lines[1] = "line 2 (USER CUSTOMIZED)"
+        local_qml = "\n".join(local_lines) + "\n"
+        (local_dir / "modules" / "Test.qml").write_text(local_qml, encoding="utf-8")
+        (local_dir / "modules" / "CustomPage.qml").write_text("Custom {}", encoding="utf-8")
+
+        # Case 1: Upstream edits line 19 (non-overlapping -> clean 3-way merge!)
+        up_clean_lines = base_qml.splitlines()
+        up_clean_lines[18] = "line 19 (UPSTREAM FEATURE)"
+        (upstream / "modules" / "Test.qml").write_text(
+            "\n".join(up_clean_lines) + "\n", encoding="utf-8"
+        )
+        run_cmd(["git", "commit", "-am", "upstream non-overlapping"], cwd=upstream)
+        clean_rev = resolve_git_rev(upstream, "HEAD") or ""
+
+        plan_clean = compute_three_way_plan(
+            upstream, base_rev, clean_rev, local_dir, path_filter=is_shell_runtime_path
+        )
+        assert plan_clean.clean, "Expected clean 3-way merge"
+        assert "modules/Test.qml" in plan_clean.auto_merged
+
+        bkp = apply_merge_plan_atomically("selftest", local_dir, plan_clean, base_rev, clean_rev)
+        merged_text = (local_dir / "modules" / "Test.qml").read_text(encoding="utf-8")
+        assert "line 2 (USER CUSTOMIZED)" in merged_text
+        assert "line 19 (UPSTREAM FEATURE)" in merged_text
+        assert (local_dir / "modules" / "CustomPage.qml").read_text(encoding="utf-8") == "Custom {}"
+
+        # Verify backup rollback restores original local state cleanly
+        restore_res = restore_backup_archive(bkp)
+        assert restore_res["ok"]
+        assert (local_dir / "modules" / "Test.qml").read_text(encoding="utf-8") == local_qml
+        bkp.unlink(missing_ok=True)
+
+        # Case 2: Upstream ALSO edits line 2 differently -> conflict detected, zero files modified!
+        up_conf_lines = up_clean_lines[:]
+        up_conf_lines[1] = "line 2 (UPSTREAM BREAKING CHANGE)"
+        (upstream / "modules" / "Test.qml").write_text(
+            "\n".join(up_conf_lines) + "\n", encoding="utf-8"
+        )
+        run_cmd(["git", "commit", "-am", "upstream conflicting"], cwd=upstream)
+        conf_rev = resolve_git_rev(upstream, "HEAD") or ""
+
+        plan_conf = compute_three_way_plan(
+            upstream, base_rev, conf_rev, local_dir, path_filter=is_shell_runtime_path
+        )
+        assert not plan_conf.clean, "Expected conflict detection"
+        assert "modules/Test.qml" in plan_conf.conflicts
+        assert (local_dir / "modules" / "Test.qml").read_text(encoding="utf-8") == local_qml
+        assert "<<<<<<<" not in (local_dir / "modules" / "Test.qml").read_text(encoding="utf-8")
+
+        # Case 3: Dotfiles GitHub sync (dirty local + behind remote -> commit, pull --rebase, push)
+        global DOTFILES_DIR
+        orig_dotfiles = DOTFILES_DIR
+        try:
+            remote_bare = tmp_p / "remote.git"
+            peer_clone = tmp_p / "peer"
+            my_dots = tmp_p / "my_dots"
+            run_cmd(["git", "init", "--bare", "-q", "-b", "main", str(remote_bare)])
+            run_cmd(["git", "clone", "-q", str(remote_bare), str(peer_clone)])
+            for repo in (peer_clone,):
+                run_cmd(["git", "config", "user.email", "test@example.com"], cwd=repo)
+                run_cmd(["git", "config", "user.name", "Test"], cwd=repo)
+            (peer_clone / "README.md").write_text("init\n", encoding="utf-8")
+            (peer_clone / "shell.json").write_text("{\"a\": 1}\n", encoding="utf-8")
+            run_cmd(["git", "add", "."], cwd=peer_clone)
+            run_cmd(["git", "commit", "-q", "-m", "init"], cwd=peer_clone)
+            run_cmd(["git", "push", "-q", "-u", "origin", "main"], cwd=peer_clone)
+
+            run_cmd(["git", "clone", "-q", str(remote_bare), str(my_dots)])
+            run_cmd(["git", "config", "user.email", "test@example.com"], cwd=my_dots)
+            run_cmd(["git", "config", "user.name", "Test"], cwd=my_dots)
+
+            # Peer pushes an update to README.md on origin/main
+            (peer_clone / "README.md").write_text("init\nremote line\n", encoding="utf-8")
+            run_cmd(["git", "commit", "-am", "remote readme update"], cwd=peer_clone)
+            run_cmd(["git", "push", "-q", "origin", "main"], cwd=peer_clone)
+
+            # Local user has uncommitted edit in shell.json
+            (my_dots / "shell.json").write_text("{\"a\": 2}\n", encoding="utf-8")
+            DOTFILES_DIR = my_dots
+
+            silent_rep = UpdateReporter(ndjson=False)
+            ok_sync, err_sync = run_sync_dotfiles(silent_rep, commit_msg="test sync")
+            assert ok_sync, f"Expected clean dotfiles sync, got: {err_sync}"
+            # Remove test backup created during sync
+            for b in sorted(BACKUP_DIR.glob("dotfiles-sync-*.tar.gz"), key=lambda f: f.stat().st_mtime, reverse=True)[:1]:
+                b.unlink(missing_ok=True)
+            st_after = check_dotfiles_repo()
+            assert st_after["inSync"], "Expected dotfiles inSync == True after sync"
+            assert "remote line" in (my_dots / "README.md").read_text(encoding="utf-8")
+        finally:
+            DOTFILES_DIR = orig_dotfiles
+
+    return {
+        "ok": True,
+        "testsPassed": [
+            "clean_3way_merge_same_file",
+            "custom_only_file_preserved",
+            "backup_archive_and_rollback",
+            "overlapping_conflict_blocks_with_zero_disk_changes",
+            "dotfiles_github_sync_commit_rebase_and_push",
+        ],
+    }
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    cmd = args[0] if args else "check"
+
+    try:
+        if cmd == "check":
+            print(json.dumps(check_all(), ensure_ascii=False))
+        elif cmd == "update":
+            target = args[1] if len(args) > 1 else "all"
+            sys.exit(run_update_pipeline(target, ndjson=True))
+        elif cmd == "sync-dotfiles":
+            commit_msg = args[1] if len(args) > 1 else ""
+            sys.exit(run_sync_dotfiles_pipeline(commit_msg=commit_msg, ndjson=True))
+        elif cmd == "interactive-cli":
+            target = args[1] if len(args) > 1 else "all"
+            extra = args[2] if len(args) > 2 else ""
+            sys.exit(run_interactive_cli(target, extra_arg=extra))
+        elif cmd == "restore-backup":
+            if len(args) < 2:
+                print(json.dumps({"ok": False, "error": "Missing backup archive path"}))
+                sys.exit(1)
+            print(json.dumps(restore_backup_archive(Path(args[1])), ensure_ascii=False))
+        elif cmd == "self-test":
+            print(json.dumps(run_self_test(), indent=2))
+        else:
+            print(json.dumps({"ok": False, "error": f"Unknown command: {cmd}"}))
+            sys.exit(1)
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

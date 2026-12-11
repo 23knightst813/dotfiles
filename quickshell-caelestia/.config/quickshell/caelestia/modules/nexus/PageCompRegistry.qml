@@ -95,11 +95,17 @@ QtObject {
 
         // System
         Component {
-            PlaceholderComp {}
+            // Updates
+            StackPage {
+                Component {
+                    UpdatesPage {}
+                }
+            }
         },
-        Component {
-            PlaceholderComp {}
-        },
+        // TODO: Plugins
+        // Component {
+        //     PlaceholderComp {}
+        // },
 
         // Shell
         Component {
@@ -153,6 +159,14 @@ QtObject {
                 }
                 Component {
                     AppInfo {}
+                }
+            }
+        },
+        Component {
+            // Keyboard shortcuts
+            StackPage {
+                Component {
+                    ShortcutsPage {}
                 }
             }
         },

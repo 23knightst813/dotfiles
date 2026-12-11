@@ -17,10 +17,14 @@ Singleton {
     property list<var> forecast
     property list<var> hourlyForecast
 
-    property bool ipApiRequestPending: false
+    property bool locationRequestPending: false
     property double ipApiBlockedUntil: 0
     property bool citiesLoaded: false
     property string pendingCoords
+    property string lastActiveConnection: ""
+    property bool wifiScanHandled: false
+    property var activeBeaconXhr: null
+    property var beaconTimeoutCallback: null
 
     readonly property string icon: cc ? Icons.getWeatherIcon(cc.weatherCode) : "cloud_alert"
     readonly property string description: cc ? getWeatherCondition(cc.weatherCode) : Tr.tr("No weather")
@@ -39,7 +43,7 @@ Singleton {
         return Units.formatTemp(value, unit, compact);
     }
 
-    function reload(): void {
+    function reload(force = false): void {
         const configLocation = GlobalConfig.services.weatherLocation;
 
         if (configLocation) {
@@ -49,44 +53,203 @@ Singleton {
             } else {
                 fetchCoordsFromCity(configLocation);
             }
-        } else if ((!loc || timer.elapsed() > 900) && !ipApiRequestPending && Date.now() >= ipApiBlockedUntil) {
-            ipApiRequestPending = true;
-
-            Requests.get("http://ip-api.com/json?fields=status,message,city,lat,lon", (text, metadata) => {
-                ipApiRequestPending = false;
-                recordIpApiRateLimit(metadata);
-
-                // Protect against stale responses overwriting the manually-set location,
-                // in case the config was updated while this request was in-flight.
-                if (GlobalConfig.services.weatherLocation)
-                    return;
-
-                let response;
-                try {
-                    response = JSON.parse(text);
-                } catch (error) {
-                    console.warn(lc, `Unable to parse response from ip-api: ${error}`);
-                    return;
-                }
-
-                const lat = Number(response.lat);
-                const lon = Number(response.lon);
-
-                if (response.status !== "success" || !Number.isFinite(lat) || !Number.isFinite(lon)) {
-                    console.warn(lc, `ip-api lookup failed: ${response.message ?? "invalid response"}`);
-                    return;
-                }
-
-                city = fixCityName(response.city ?? "");
-                timer.restart();
-                loc = `${lat},${lon}`;
-            }, (error, metadata) => {
-                ipApiRequestPending = false;
-
-                if (!recordIpApiRateLimit(metadata))
-                    console.warn(lc, `ip-api request failed: ${error}`);
-            });
+        } else if ((force || !loc || timer.elapsed() > 900) && !locationRequestPending) {
+            locationRequestPending = true;
+            locateViaWifi();
         }
+    }
+
+    function parseWifiAps(output: string): var {
+        if (!output)
+            return [];
+
+        const placeholder = "\x00";
+        const byBssid = new Map();
+        const macRe = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/;
+
+        for (const rawLine of output.trim().split("\n")) {
+            if (!rawLine)
+                continue;
+
+            const parts = rawLine.replace(/\\:/g, placeholder).split(":");
+            if (parts.length < 4)
+                continue;
+
+            const bssid = parts[0].replace(/\x00/g, ":").trim().toLowerCase();
+            if (!macRe.test(bssid) || bssid === "00:00:00:00:00:00")
+                continue;
+
+            // Skip multicast MACs
+            if ((parseInt(bssid.slice(0, 2), 16) & 0x01) !== 0)
+                continue;
+
+            const ssid = parts.slice(3).join(":").replace(/\x00/g, ":").trim();
+            if (ssid.toLowerCase().endsWith("_nomap"))
+                continue;
+
+            const signal = parseInt(parts[1], 10);
+            if (!Number.isFinite(signal))
+                continue;
+
+            const dbm = Math.round(signal / 2) - 100;
+            const channel = parseInt(parts[2], 10);
+            const existing = byBssid.get(bssid);
+            if (!existing || dbm > existing.signalStrength) {
+                const entry = {
+                    macAddress: bssid,
+                    signalStrength: dbm
+                };
+                if (Number.isFinite(channel) && channel > 0)
+                    entry.channel = channel;
+                byBssid.set(bssid, entry);
+            }
+        }
+
+        const aps = Array.from(byBssid.values());
+        aps.sort((a, b) => b.signalStrength - a.signalStrength);
+        return aps.slice(0, 30);
+    }
+
+    function locateViaWifi(): void {
+        if (wifiScanProc.running) {
+            locateViaIp();
+            return;
+        }
+
+        wifiScanHandled = false;
+        wifiScanProc.running = true;
+    }
+
+    function queryBeaconDb(aps: var): void {
+        const xhr = new XMLHttpRequest();
+        activeBeaconXhr = xhr;
+        let settled = false;
+
+        const fallback = reason => {
+            if (settled)
+                return;
+            settled = true;
+            beaconTimeoutTimer.stop();
+            beaconTimeoutCallback = null;
+            if (activeBeaconXhr === xhr)
+                activeBeaconXhr = null;
+            console.info(lc, `Wi-Fi geolocation unavailable (${reason}), falling back to IP lookup`);
+            locateViaIp();
+        };
+
+        beaconTimeoutCallback = () => {
+            if (settled)
+                return;
+            try {
+                xhr.abort();
+            } catch (e) {}
+            fallback("timeout");
+        };
+
+        xhr.onreadystatechange = () => {
+            if (xhr.readyState !== XMLHttpRequest.DONE || settled)
+                return;
+
+            settled = true;
+            beaconTimeoutTimer.stop();
+            beaconTimeoutCallback = null;
+            if (activeBeaconXhr === xhr)
+                activeBeaconXhr = null;
+
+            // Protect against stale responses overwriting a manually-set location
+            if (GlobalConfig.services.weatherLocation) {
+                locationRequestPending = false;
+                return;
+            }
+
+            if (xhr.status !== 200) {
+                console.info(lc, `BeaconDB lookup failed (HTTP ${xhr.status}), falling back to IP lookup`);
+                locateViaIp();
+                return;
+            }
+
+            let response;
+            try {
+                response = JSON.parse(xhr.responseText);
+            } catch (error) {
+                console.warn(lc, `Unable to parse response from BeaconDB: ${error}`);
+                locateViaIp();
+                return;
+            }
+
+            const lat = Number(response?.location?.lat);
+            const lon = Number(response?.location?.lng);
+            if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+                console.warn(lc, "BeaconDB response missing valid coordinates");
+                locateViaIp();
+                return;
+            }
+
+            locationRequestPending = false;
+            timer.restart();
+
+            const newLoc = `${lat.toFixed(3)},${lon.toFixed(3)}`;
+            fetchCityFromCoords(newLoc);
+            if (loc === newLoc)
+                fetchWeatherData();
+            else
+                loc = newLoc;
+        };
+
+        xhr.open("POST", "https://api.beacondb.net/v1/geolocate");
+        xhr.setRequestHeader("Content-Type", "application/json");
+        xhr.setRequestHeader("User-Agent", `caelestia-shell/${CUtils.version} (+https://github.com/caelestia-dots/shell)`);
+        beaconTimeoutTimer.restart();
+        xhr.send(JSON.stringify({
+            considerIp: false,
+            wifiAccessPoints: aps
+        }));
+    }
+
+    function locateViaIp(): void {
+        if (Date.now() < ipApiBlockedUntil) {
+            locationRequestPending = false;
+            return;
+        }
+
+        Requests.get("http://ip-api.com/json?fields=status,message,city,lat,lon", (text, metadata) => {
+            locationRequestPending = false;
+            recordIpApiRateLimit(metadata);
+
+            // Protect against stale responses overwriting the manually-set location,
+            // in case the config was updated while this request was in-flight.
+            if (GlobalConfig.services.weatherLocation)
+                return;
+
+            let response;
+            try {
+                response = JSON.parse(text);
+            } catch (error) {
+                console.warn(lc, `Unable to parse response from ip-api: ${error}`);
+                return;
+            }
+
+            const lat = Number(response.lat);
+            const lon = Number(response.lon);
+
+            if (response.status !== "success" || !Number.isFinite(lat) || !Number.isFinite(lon)) {
+                console.warn(lc, `ip-api lookup failed: ${response.message ?? "invalid response"}`);
+                return;
+            }
+
+            city = fixCityName(response.city ?? "");
+            timer.restart();
+            const newLoc = `${lat},${lon}`;
+            if (loc === newLoc)
+                fetchWeatherData();
+            else
+                loc = newLoc;
+        }, (error, metadata) => {
+            locationRequestPending = false;
+
+            if (!recordIpApiRateLimit(metadata))
+                console.warn(lc, `ip-api request failed: ${error}`);
+        });
     }
 
     function recordIpApiRateLimit(metadata: var): bool {
@@ -158,12 +321,24 @@ Singleton {
         return mapping[cityName] || cityName;
     }
 
+    function cityCacheKey(coords: string): string {
+        const parts = coords.split(",").map(s => Number(s.trim()));
+        if (parts.length === 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1]))
+            return `${parts[0].toFixed(2)},${parts[1].toFixed(2)}`;
+        return coords;
+    }
+
     function cacheCity(coords: string, cityName: string): void {
-        cachedCities.set(coords, cityName);
+        cachedCities.set(cityCacheKey(coords), cityName);
         citiesSaveTimer.restart();
     }
 
     function fetchCityFromCoords(coords: string): void {
+        const key = cityCacheKey(coords);
+        if (cachedCities.has(key)) {
+            city = cachedCities.get(key);
+            return;
+        }
         if (cachedCities.has(coords)) {
             city = cachedCities.get(coords);
             return;
@@ -178,35 +353,38 @@ Singleton {
         const [lat, lon] = coords.split(",").map(s => s.trim());
         const lang = Tr.locale.name.split("_")[0] || "en";
 
-        const nominatimUrl = `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=geocodejson&accept-language=${lang}`;
+        const nominatimUrl = `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=jsonv2&accept-language=${lang}`;
         const nominatimHeaders = {
             "User-Agent": `caelestia-shell/${CUtils.version} (+https://github.com/caelestia-dots/shell)`
         };
 
         Requests.get(nominatimUrl, text => {
-            let geo;
+            let addr;
             try {
-                geo = JSON.parse(text).features?.[0]?.properties.geocoding;
+                addr = JSON.parse(text).address;
             } catch (error) {
                 console.warn(lc, `Unable to parse response from nominatim: ${error}`);
-                city = Tr.trCtx("Unknown city", "weather location unavailable");
+                if (!city)
+                    city = Tr.trCtx("Unknown city", "weather location unavailable");
                 return;
             }
 
-            if (geo) {
-                const geoCity = geo.type === "city" ? geo.name : geo.city;
+            if (addr) {
+                const geoCity = addr.city || addr.town || addr.village || addr.hamlet || addr.municipality || addr.suburb || addr.county;
                 if (geoCity) {
                     city = fixCityName(geoCity);
-                    cacheCity(coords, city);
+                    cacheCity(key, city);
                     return;
                 }
             }
 
             console.warn(lc, "No locality in nominatim response");
-            city = Tr.trCtx("Unknown city", "weather location unavailable");
+            if (!city)
+                city = Tr.trCtx("Unknown city", "weather location unavailable");
         }, error => {
             console.warn(lc, `Nominatim request failed: ${error}`);
-            city = Tr.trCtx("Unknown city", "weather location unavailable");
+            if (!city)
+                city = Tr.trCtx("Unknown city", "weather location unavailable");
         }, nominatimHeaders);
     }
 
@@ -337,17 +515,109 @@ Singleton {
 
     Connections {
         function onWeatherLocationChanged(): void {
-            root.reload();
+            root.reload(true);
         }
 
         target: GlobalConfig.services
+    }
+
+    Connections {
+        function onActiveConnectionChanged(): void {
+            const conn = Nmcli.activeConnection;
+            if (!conn)
+                return;
+
+            const prev = root.lastActiveConnection;
+            root.lastActiveConnection = conn;
+
+            if (GlobalConfig.services.weatherLocation)
+                return;
+
+            if ((prev && prev !== conn) || !root.loc)
+                networkChangeTimer.restart();
+        }
+
+        target: Nmcli
     }
 
     Timer {
         interval: 3600000 // 1 hour
         running: true
         repeat: true
-        onTriggered: fetchWeatherData()
+        onTriggered: {
+            if (!GlobalConfig.services.weatherLocation)
+                root.reload();
+            else
+                root.fetchWeatherData();
+        }
+    }
+
+    Timer {
+        id: networkChangeTimer
+
+        interval: 5000
+        repeat: false
+        onTriggered: root.reload(true)
+    }
+
+    Timer {
+        id: beaconTimeoutTimer
+
+        interval: 8000
+        repeat: false
+        onTriggered: {
+            if (root.beaconTimeoutCallback)
+                root.beaconTimeoutCallback();
+        }
+    }
+
+    Process {
+        id: wifiScanProc
+
+        command: ["nmcli", "-t", "-f", "BSSID,SIGNAL,CHAN,SSID", "device", "wifi", "list"]
+
+        stdout: StdioCollector {
+            id: wifiScanOut
+        }
+
+        onExited: code => {
+            Qt.callLater(() => {
+                if (root.wifiScanHandled)
+                    return;
+                root.wifiScanHandled = true;
+
+                if (GlobalConfig.services.weatherLocation) {
+                    root.locationRequestPending = false;
+                    return;
+                }
+
+                if (code !== 0) {
+                    console.info(lc, `nmcli wifi scan exited with code ${code}, falling back to IP lookup`);
+                    root.locateViaIp();
+                    return;
+                }
+
+                const aps = root.parseWifiAps(wifiScanOut.text ?? "");
+                if (aps.length < 2) {
+                    console.info(lc, `Only ${aps.length} Wi-Fi AP(s) available, falling back to IP lookup`);
+                    root.locateViaIp();
+                    return;
+                }
+
+                root.queryBeaconDb(aps);
+            });
+        }
+
+        onRunningChanged: {
+            if (!running && !root.wifiScanHandled) {
+                Qt.callLater(() => {
+                    if (!wifiScanProc.running && !root.wifiScanHandled) {
+                        root.wifiScanHandled = true;
+                        root.locateViaIp();
+                    }
+                });
+            }
+        }
     }
 
     Timer {

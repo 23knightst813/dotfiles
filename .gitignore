@@ -6,9 +6,16 @@
 **/.config/caelestia/monitors/
 **/.local/state/
 
+# Build artifacts
+system/bt-agent/bt-agent
+
 # Editor / Caelestia backups
 *.bak
 *.bak.*
 *.pre-merge-*
 *.reset-backup.*
 *.patch
+
+# Python bytecode
+__pycache__/
+*.pyc

@@ -1,0 +1,22 @@
+#!/bin/sh
+# On-demand OneDrive sync for Terraria saves (replaces 24/7 `onedrive --monitor`).
+# Usage:
+#   terraria-sync                 # run one-shot sync now
+#   terraria-sync <cmd> [args...] # sync before and after running <cmd>
+
+SYNC_DIR="Documents/My Games/Terraria"
+LOCK="${XDG_RUNTIME_DIR:-/tmp}/terraria-sync.lock"
+
+do_sync() {
+    flock -n "$LOCK" onedrive --sync --single-directory "$SYNC_DIR" >/dev/null 2>&1 || true
+}
+
+if [ "$#" -gt 0 ]; then
+    do_sync
+    "$@"
+    rc=$?
+    do_sync
+    exit "$rc"
+else
+    do_sync
+fi

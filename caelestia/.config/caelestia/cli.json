@@ -1,0 +1,22 @@
+{
+  "theme": {
+    "postHook": "python3 \"$HOME/.config/caelestia/sync-app-themes.py\""
+  },
+  "toggles": {
+    "music": {
+      "spotify": { "enable": false },
+      "spotifast": {
+        "enable": true,
+        "match": [{ "class": "rocks.spotifast.Spotifast" }],
+        "move": true
+      }
+    },
+    "communication": {
+      "zapfast": {
+        "enable": true,
+        "match": [{ "class": "rocks.zapfast.ZapFast" }],
+        "move": true
+      }
+    }
+  }
+}

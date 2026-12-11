@@ -47,15 +47,16 @@ QtObject {
         {
             label: Tr.tr("Updates"),
             icon: "update",
-            description: Tr.tr("System updates"),
+            description: Tr.tr("Void packages & Caelestia updates"),
             category: "system"
         },
-        {
-            label: Tr.tr("Plugins"),
-            icon: "extension",
-            description: Tr.tr("Manage plugins"),
-            category: "system"
-        },
+        // TODO: upstream plugin system not implemented yet
+        // {
+        //     label: Tr.tr("Plugins"),
+        //     icon: "extension",
+        //     description: Tr.tr("Manage plugins"),
+        //     category: "system"
+        // },
 
         // Shell
         {
@@ -68,6 +69,12 @@ QtObject {
             label: Tr.tr("Apps"),
             icon: "apps",
             description: Tr.tr("Default apps, favourites, hidden apps"),
+            category: "shell"
+        },
+        {
+            label: Tr.tr("Keyboard shortcuts"),
+            icon: "keyboard",
+            description: Tr.tr("Hyprland, Caelestia & keyd bindings"),
             category: "shell"
         },
         {

@@ -47,7 +47,7 @@ Item {
 
             Anim on rotation {
                 running: true
-                paused: !Players.active?.isPlaying
+                paused: !root.visible || shapeWrapper.opacity === 0 || !Players.active?.isPlaying
                 from: 360
                 to: 0
                 duration: 23500

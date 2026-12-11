@@ -17,6 +17,20 @@ import qs.modules.nexus.common
 PageBase {
     id: root
 
+    property string searchQuery: ""
+    readonly property string selectedColour: colourFilter.selectedColour
+    readonly property bool isSearching: searchQuery.length > 0 || selectedColour.length > 0
+    property int maxSearchResults: 60
+
+    onSelectedColourChanged: maxSearchResults = 60
+
+    readonly property var searchMatches: {
+        if (!isSearching || Wallpapers.list.length === 0)
+            return [];
+        void Wallpapers.colourIndex;
+        return Wallpapers.searchWithColour(searchQuery, selectedColour, "");
+    }
+
     title: Tr.tr("Wallpapers")
     isSubPage: true
 
@@ -82,10 +96,76 @@ PageBase {
             }
         }
 
-        StyledText {
+        RowLayout {
+            Layout.fillWidth: true
             Layout.topMargin: Tokens.spacing.large
-            text: Tr.tr("Local wallpapers")
-            font: Tokens.font.title.small
+            spacing: Tokens.spacing.small
+
+            StyledText {
+                Layout.fillWidth: true
+                text: Tr.tr("Local wallpapers")
+                font: Tokens.font.title.small
+            }
+
+            StyledText {
+                visible: root.isSearching
+                text: root.searchMatches.length === 1 ? Tr.tr("1 result") : Tr.tr("%1 results").arg(root.searchMatches.length)
+                color: Colours.palette.m3onSurfaceVariant
+                font: Tokens.font.body.small
+            }
+        }
+
+        SearchBar {
+            id: searchField
+
+            Layout.fillWidth: true
+            visible: Wallpapers.list.length > 0
+
+            placeholderText: Tr.tr("Search by name, category, or colour (e.g. blue, dark, #88c0d0)…")
+            font: Tokens.font.body.large
+
+            searchIcon.fontStyle: Tokens.font.icon.medium
+            searchIcon.anchors.leftMargin: Tokens.padding.largeIncreased
+            clearIcon.font: Tokens.font.icon.medium
+            clearIcon.padding: Tokens.padding.extraSmall
+
+            onTextChanged: {
+                const trimmed = text.trim();
+                if (!trimmed) {
+                    searchDebounce.stop();
+                    root.searchQuery = "";
+                    root.maxSearchResults = 60;
+                } else {
+                    searchDebounce.restart();
+                }
+            }
+
+            Keys.onEscapePressed: {
+                if (text)
+                    clear();
+                else if (colourFilter.selectedColour)
+                    colourFilter.selectedColour = "";
+                else
+                    focus = false;
+            }
+
+            Timer {
+                id: searchDebounce
+
+                interval: 120
+                onTriggered: {
+                    root.maxSearchResults = 60;
+                    root.searchQuery = searchField.text.trim();
+                }
+            }
+        }
+
+        ColourFilterRow {
+            id: colourFilter
+
+            Layout.topMargin: Tokens.spacing.extraSmall
+            Layout.bottomMargin: Tokens.spacing.small
+            visible: Wallpapers.list.length > 0
         }
 
         GridLayout {
@@ -100,23 +180,33 @@ PageBase {
                 id: localWalls
 
                 model: {
-                    const walls = Wallpapers.list;
-                    const baseDir = Paths.wallsdir;
-                    const categories = {};
                     const list = [];
-                    for (const w of walls) {
-                        if (w.parentDir !== baseDir) {
-                            const category = Wallpapers.getCategoryFor(w);
-                            if (category && (!(category in categories) || categories[category].name.localeCompare(w.name) > 0))
-                                categories[category] = w;
-                        } else {
-                            list.push(w);
+                    if (root.isSearching) {
+                        const matches = root.searchMatches;
+                        const limit = Math.min(matches.length, root.maxSearchResults);
+                        for (let i = 0; i < limit; i++)
+                            list.push(matches[i]);
+                    } else {
+                        const walls = Wallpapers.list;
+                        const baseDir = Paths.wallsdir;
+                        const categories = {};
+                        for (const w of walls) {
+                            if (w.parentDir !== baseDir) {
+                                const category = Wallpapers.getCategoryFor(w);
+                                if (category && (!(category in categories) || categories[category].name.localeCompare(w.name) > 0))
+                                    categories[category] = w;
+                            } else {
+                                list.push(w);
+                            }
                         }
+                        list.push(...Object.values(categories));
+                        list.sort((a, b) => ((a.parentDir === baseDir) - (b.parentDir === baseDir)) || a.name.localeCompare(b.name));
                     }
-                    list.push(...Object.values(categories));
-                    list.sort((a, b) => ((a.parentDir === baseDir) - (b.parentDir === baseDir)) || a.name.localeCompare(b.name));
-                    while (list.length < Config.nexus.wallpapersPerRow)
-                        list.push(null);
+
+                    if (list.length > 0) {
+                        while (list.length < Config.nexus.wallpapersPerRow)
+                            list.push(null);
+                    }
                     return list;
                 }
 
@@ -125,12 +215,15 @@ PageBase {
 
                     // Empty placeholders for sizing
                     opacity: modelData ? 1 : 0
-                    enabled: modelData
+                    enabled: modelData !== null
 
                     source: String(modelData?.path ?? "")
                     text: {
                         if (!modelData)
                             return "";
+
+                        if (root.isSearching)
+                            return modelData.relativePath;
 
                         if (modelData.parentDir !== Paths.wallsdir) {
                             const category = Wallpapers.getCategoryFor(modelData);
@@ -139,7 +232,7 @@ PageBase {
                         return modelData.name;
                     }
                     onClicked: {
-                        if (modelData.parentDir !== Paths.wallsdir) {
+                        if (!root.isSearching && modelData.parentDir !== Paths.wallsdir) {
                             root.nState.selectedWallpaperCategory = Wallpapers.getCategoryFor(modelData);
                             root.nState.openSubPage(2); // Category page
                         } else {
@@ -149,6 +242,22 @@ PageBase {
                     }
                 }
             }
+        }
+
+        IconTextButton {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: Tokens.spacing.small
+            visible: root.isSearching && root.searchMatches.length > root.maxSearchResults
+
+            icon: "expand_more"
+            text: Tr.tr("Show more (%1 remaining)").arg(root.searchMatches.length - root.maxSearchResults)
+            font: Tokens.font.body.medium
+            isRound: true
+            shapeMorph: true
+            type: IconTextButton.Tonal
+            horizontalPadding: Tokens.padding.extraLarge
+            verticalPadding: Tokens.padding.medium
+            onClicked: root.maxSearchResults += 60
         }
 
         Loader {
@@ -171,14 +280,14 @@ PageBase {
 
                     MaterialIcon {
                         Layout.alignment: Qt.AlignHCenter
-                        text: "hide_image"
+                        text: root.isSearching ? "search_off" : "hide_image"
                         color: Colours.palette.m3outline
                         fontStyle: Tokens.font.icon.extraLarge
                     }
 
                     StyledText {
                         Layout.alignment: Qt.AlignHCenter
-                        text: Tr.tr("No local wallpapers found")
+                        text: root.isSearching ? Tr.tr("No matching wallpapers found") : Tr.tr("No local wallpapers found")
                         color: Colours.palette.m3outline
                         font: Tokens.font.title.small
                     }

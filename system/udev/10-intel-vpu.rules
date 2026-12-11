@@ -1,0 +1,2 @@
+# Grant users in the video group access to the Intel NPU (/dev/accel/accel*)
+SUBSYSTEM=="accel", KERNEL=="accel*", GROUP="video", MODE="0660"

@@ -82,7 +82,9 @@ mkdir -p \
     "$HOME/.config/caelestia" \
     "$HOME/.config/foot" \
     "$HOME/.config/micro" \
-    "$HOME/.config/quickshell"
+    "$HOME/.config/quickshell" \
+    "$HOME/.config/xdg-desktop-portal" \
+    "$HOME/.local/bin"
 
 TARGETS=(
     ".bashrc"
@@ -96,6 +98,8 @@ TARGETS=(
     ".config/foot/update-colors.sh"
     ".config/micro/bindings.json"
     ".config/quickshell/caelestia"
+    ".config/xdg-desktop-portal/hyprland-portals.conf"
+    ".local/bin/terraria-sync"
 )
 
 for rel in "${TARGETS[@]}"; do
@@ -107,6 +111,27 @@ stow -R -v -d "$DOTFILES_DIR" -t "$HOME" "${SHARED_PACKAGES[@]}"
 
 echo "Stowing host package: $HOST..."
 stow -R -v -d "$DOTFILES_DIR/hosts" -t "$HOME" "$HOST"
+
+if [[ -f "$DOTFILES_DIR/system/bt-agent/Makefile" ]] && command -v make >/dev/null 2>&1 && pkg-config --exists dbus-1; then
+    echo "Building and installing bt-agent..."
+    make -C "$DOTFILES_DIR/system/bt-agent" clean install
+fi
+
+if [[ -f "$DOTFILES_DIR/system/udev/99-power-profile.rules" ]] && command -v powerprofilesctl >/dev/null 2>&1; then
+    echo "Installing /etc/udev/rules.d/99-power-profile.rules..."
+    sudo install -Dm644 "$DOTFILES_DIR/system/udev/99-power-profile.rules" /etc/udev/rules.d/99-power-profile.rules
+    sudo udevadm control --reload-rules || true
+fi
+
+if [[ -f "$DOTFILES_DIR/system/polkit/50-gsr-kms-server.rules" ]] && [[ -d /etc/polkit-1/rules.d ]]; then
+    echo "Installing /etc/polkit-1/rules.d/50-gsr-kms-server.rules..."
+    sudo install -Dm644 "$DOTFILES_DIR/system/polkit/50-gsr-kms-server.rules" /etc/polkit-1/rules.d/50-gsr-kms-server.rules
+fi
+
+if [[ -x /usr/bin/gsr-kms-server ]] && command -v setcap >/dev/null 2>&1; then
+    echo "Setting cap_sys_admin+ep on /usr/bin/gsr-kms-server..."
+    sudo setcap cap_sys_admin+ep /usr/bin/gsr-kms-server
+fi
 
 if [[ -f "$DOTFILES_DIR/system/keyd/default.conf" ]]; then
     echo "Installing /etc/keyd/default.conf..."

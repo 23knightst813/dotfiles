@@ -141,6 +141,20 @@ Scope {
             WindowFactory.create();
         }
 
+        function openShortcuts(): void {
+            const idx = PageRegistry.pages.findIndex(p => p.icon === "keyboard");
+            WindowFactory.create(null, {
+                initialPageIdx: idx >= 0 ? idx : 0
+            });
+        }
+
+        function openUpdates(): void {
+            const idx = PageRegistry.pages.findIndex(p => p.icon === "update");
+            WindowFactory.create(null, {
+                initialPageIdx: idx >= 0 ? idx : 0
+            });
+        }
+
         target: "nexus"
     }
 
