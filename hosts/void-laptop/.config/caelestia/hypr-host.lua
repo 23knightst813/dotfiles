@@ -34,6 +34,9 @@ hl.config({
     render = {
         cm_sdr_eotf = "gamma22force",
     },
+    cursor = {
+        no_warps = true,
+    },
 })
 
 hl.on("hyprland.start", function()

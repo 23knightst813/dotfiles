@@ -1,0 +1,3 @@
+# Prevent keyd virtual pointer from being exposed as a joystick (/dev/input/js*)
+# so games/Proton/Unity do not treat it as a phantom controller.
+SUBSYSTEM=="input", KERNEL=="js*", ATTRS{name}=="keyd virtual pointer", MODE="0000", ENV{ID_INPUT_JOYSTICK}=""
