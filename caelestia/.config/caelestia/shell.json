@@ -67,6 +67,7 @@
         ]
     },
     "services": {
+        "dataUnits": "Decimal",
         "defaultPlayer": "Spotifast",
         "gpuType": "Generic",
         "lyricsBackend": "Auto",

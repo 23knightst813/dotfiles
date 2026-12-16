@@ -372,7 +372,7 @@ Singleton {
                                 ? Tr.tr("Caelestia Shell updated — click Restart Shell to apply")
                                 : Tr.tr("All selected components are up to date"),
                         isDotSync ? "cloud_done" : "check_circle",
-                        Toast.Success
+                        Toast.Info
                     );
                 } else {
                     root.lastError = evt.error || Tr.tr("Update finished with errors");
@@ -456,7 +456,7 @@ Singleton {
                             Tr.tr("Backup restored"),
                             Tr.tr("Restored previous custom files cleanly"),
                             "restore",
-                            Toast.Success
+                            Toast.Info
                         );
                         root.checkUpdates();
                     } else {
