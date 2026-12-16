@@ -18,7 +18,7 @@ Item {
         id: placeholder
 
         anchors.centerIn: parent
-        active: !Config.dashboard.performance.showCpu && !(Config.dashboard.performance.showGpu && Gpu.type !== GpuType.None) && !Npu.available && !Config.dashboard.performance.showMemory && !Config.dashboard.performance.showStorage && !Config.dashboard.performance.showNetwork && !(UPower.displayDevice.isLaptopBattery && Config.dashboard.performance.showBattery)
+        active: !Config.dashboard.performance.showCpu && !(Config.dashboard.performance.showGpu && (IntelGpu.available || Gpu.type !== GpuType.None)) && !Npu.available && !Config.dashboard.performance.showMemory && !Config.dashboard.performance.showStorage && !Config.dashboard.performance.showNetwork && !(UPower.displayDevice.isLaptopBattery && Config.dashboard.performance.showBattery)
         asynchronous: true
 
         sourceComponent: ColumnLayout {
@@ -85,18 +85,43 @@ Item {
             WrappedLoader {
                 id: gpuCard
 
-                active: Config.dashboard.performance.showGpu && Gpu.type !== GpuType.None
+                active: Config.dashboard.performance.showGpu && (IntelGpu.available || Gpu.type !== GpuType.None)
 
                 sourceComponent: HeroCard {
+                    readonly property bool useIntelGpu: IntelGpu.available
+                    readonly property bool showGpuClock: useIntelGpu && !IntelGpu.hasTemperature
+                    property bool _intelRefHeld: false
+
                     icon: "desktop_windows"
                     label: Tr.tr("GPU")
-                    subLabel: Gpu.name || (Gpu.detecting ? Tr.tr("Detecting GPU...") : Tr.trCtx("None", "GPU name"))
-                    usage: Gpu.percentage
-                    temperature: Gpu.temperature
+                    subLabel: useIntelGpu ? (IntelGpu.name || Gpu.name) : (Gpu.name || (Gpu.detecting ? Tr.tr("Detecting GPU...") : Tr.trCtx("None", "GPU name")))
+                    usage: useIntelGpu ? IntelGpu.percentage : Gpu.percentage
+                    temperature: useIntelGpu ? IntelGpu.temperature : Gpu.temperature
                     accent: Colours.palette.m3secondary
 
+                    detailIcon: showGpuClock ? "speed" : (temperature > 90 ? "thermometer_alert" : "thermometer")
+                    detailIconColor: showGpuClock ? accent : (temperature > 90 ? Colours.palette.m3error : accent)
+                    detailText: showGpuClock ? IntelGpu.freqText : Units.formatSensorTemp(temperature)
+                    detailSubText: showGpuClock ? IntelGpu.maxFreqText : ""
+                    detailProgress: showGpuClock ? IntelGpu.freqRatio : temperature / 100
+                    detailIndeterminate: showGpuClock ? isNaN(IntelGpu.percentage) : (isNaN(usage) || isNaN(temperature))
+
                     ServiceRef {
-                        service: Gpu
+                        service: useIntelGpu ? null : Gpu
+                    }
+
+                    Component.onCompleted: {
+                        if (useIntelGpu) {
+                            IntelGpu.ref();
+                            _intelRefHeld = true;
+                        }
+                    }
+
+                    Component.onDestruction: {
+                        if (_intelRefHeld) {
+                            IntelGpu.unref();
+                            _intelRefHeld = false;
+                        }
                     }
                 }
             }

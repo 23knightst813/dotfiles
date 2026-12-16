@@ -7,7 +7,7 @@ Supports:
                                 Caelestia Shell, Caelestia Dots, Caelestia CLI,
                                 and ~/dotfiles symlink protection status.
   - update <target>           : NDJSON streaming updater for:
-                                all | void | shell | dots | cli
+                                all | void | dots | cli | shell | apps
   - interactive-cli [target]  : Interactive terminal UI for `foot`, supporting
                                 fingerprint or password sudo + IPC UI refresh.
   - restore-backup <path>     : Restore a timestamped backup archive.
@@ -44,6 +44,8 @@ CACHE_ROOT = Path(os.environ.get("XDG_CACHE_HOME", str(HOME / ".cache"))) / "cae
 SHELL_MIRROR_DIR = CACHE_ROOT / "upstream-shell.git"
 CLI_MIRROR_DIR = CACHE_ROOT / "upstream-cli.git"
 BACKUP_DIR = CACHE_ROOT / "backups"
+APP_UPDATES_HISTORY_FILE = CACHE_ROOT / "app-updates-history.json"
+MAX_APP_HISTORY = 30
 
 SHELL_REPO_URL = "https://github.com/caelestia-dots/shell.git"
 CLI_REPO_URL = "https://github.com/caelestia-dots/cli.git"
@@ -1369,19 +1371,202 @@ def build_unified_changelog(
     return entries[:60]
 
 
+def check_apps_updates() -> Dict[str, Any]:
+    appman_bin = shutil.which("appman")
+    if not appman_bin:
+        candidate = HOME / ".local" / "bin" / "appman"
+        if candidate.exists():
+            appman_bin = str(candidate)
+    flatpak_bin = shutil.which("flatpak")
+
+    errors: List[str] = []
+    installed_appman: List[Dict[str, Any]] = []
+    installed_flatpak: List[Dict[str, Any]] = []
+    pending_apps: List[Dict[str, Any]] = []
+
+    # 1. AppMan installed apps (read-only via `appman -f` + ~/Applications fallback)
+    seen_appman: set[str] = set()
+    if appman_bin:
+        try:
+            res = run_cmd([appman_bin, "-f"], timeout=15, env={"LC_ALL": "C.UTF-8"})
+            if res.returncode == 0:
+                ansi_re = re.compile(r"\x1b\[[0-9;]*[mK]")
+                for raw in res.stdout.splitlines():
+                    line = ansi_re.sub("", raw).strip()
+                    if line.startswith("◆ "):
+                        parts = [p.strip() for p in line[2:].split("|")]
+                        if len(parts) >= 4:
+                            app_name = parts[0]
+                            ver = parts[1].replace("✓", "").strip()
+                            app_type, size = parts[2], parts[3]
+                            seen_appman.add(app_name)
+                            app_dir = HOME / "Applications" / app_name
+                            installed_appman.append(
+                                {
+                                    "id": app_name,
+                                    "name": app_name,
+                                    "version": ver,
+                                    "type": app_type,
+                                    "size": size,
+                                    "source": "appman",
+                                    "hasUpdater": (app_dir / "AM-updater").exists(),
+                                    "locked": (app_dir / "AM-LOCK").exists(),
+                                }
+                            )
+            else:
+                errors.append(f"appman -f exited {res.returncode}")
+        except Exception as exc:
+            errors.append(f"appman check failed: {exc}")
+
+    apps_dir = HOME / "Applications"
+    if apps_dir.is_dir():
+        for entry in sorted(apps_dir.iterdir()):
+            if not entry.is_dir() or entry.name in seen_appman or entry.name == "appman":
+                continue
+            if (entry / "remove").exists() or (entry / "AM-updater").exists():
+                ver_file = entry / "version"
+                ver = ver_file.read_text(encoding="utf-8", errors="ignore").strip() if ver_file.is_file() else "unknown"
+                installed_appman.append(
+                    {
+                        "id": entry.name,
+                        "name": entry.name,
+                        "version": ver or "unknown",
+                        "type": "appman",
+                        "size": "",
+                        "source": "appman",
+                        "hasUpdater": (entry / "AM-updater").exists(),
+                        "locked": (entry / "AM-LOCK").exists(),
+                    }
+                )
+
+    # 2. Flatpak installed apps + pending updates
+    flatpak_installed_versions: Dict[str, str] = {}
+    if flatpak_bin:
+        try:
+            res_list = run_cmd(
+                [flatpak_bin, "list", "--app", "--columns=application,name,version"],
+                timeout=20,
+            )
+            if res_list.returncode == 0:
+                for line in res_list.stdout.splitlines():
+                    cols = line.split("\t")
+                    if len(cols) >= 2:
+                        app_id = cols[0].strip()
+                        name = cols[1].strip() or app_id
+                        ver = cols[2].strip() if len(cols) >= 3 else ""
+                        if not app_id:
+                            continue
+                        flatpak_installed_versions[app_id] = ver
+                        installed_flatpak.append(
+                            {
+                                "id": app_id,
+                                "name": name,
+                                "version": ver,
+                                "type": "flatpak",
+                                "size": "",
+                                "source": "flatpak",
+                                "hasUpdater": True,
+                                "locked": False,
+                            }
+                        )
+            else:
+                errors.append((res_list.stderr or "flatpak list failed").strip())
+        except Exception as exc:
+            errors.append(f"flatpak list failed: {exc}")
+
+        try:
+            res_upd = run_cmd(
+                [flatpak_bin, "remote-ls", "--updates", "--columns=application,name,version,branch"],
+                timeout=25,
+            )
+            if res_upd.returncode == 0:
+                for line in res_upd.stdout.splitlines():
+                    cols = line.split("\t")
+                    if len(cols) >= 2:
+                        app_id = cols[0].strip()
+                        name = cols[1].strip() or app_id
+                        new_ver = cols[2].strip() if len(cols) >= 3 else ""
+                        branch = cols[3].strip() if len(cols) >= 4 else ""
+                        if not app_id:
+                            continue
+                        old_ver = flatpak_installed_versions.get(app_id, "")
+                        pending_apps.append(
+                            {
+                                "id": app_id,
+                                "name": name,
+                                "oldVersion": old_ver,
+                                "newVersion": new_ver or branch or "update",
+                                "branch": branch,
+                                "source": "flatpak",
+                                "kind": "app" if app_id in flatpak_installed_versions else "runtime",
+                            }
+                        )
+            else:
+                err_msg = (res_upd.stderr or "").strip()
+                if err_msg:
+                    errors.append(err_msg)
+        except Exception as exc:
+            errors.append(f"flatpak updates check failed: {exc}")
+
+    installed_all = sorted(
+        installed_appman + installed_flatpak,
+        key=lambda item: (item["source"], item["name"].lower()),
+    )
+    recent_updated = load_app_updates_history()
+
+    return {
+        "ok": len(errors) == 0,
+        "error": "; ".join(errors),
+        "appmanAvailable": bool(appman_bin),
+        "flatpakAvailable": bool(flatpak_bin),
+        "pendingCount": len(pending_apps),
+        "pendingApps": pending_apps,
+        "installedApps": installed_all,
+        "appmanCount": len(installed_appman),
+        "flatpakCount": len(installed_flatpak),
+        "recentUpdatedApps": recent_updated,
+    }
+
+
+def load_app_updates_history() -> List[Dict[str, Any]]:
+    if not APP_UPDATES_HISTORY_FILE.is_file():
+        return []
+    try:
+        data = json.loads(APP_UPDATES_HISTORY_FILE.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return data[:MAX_APP_HISTORY]
+    except Exception:
+        pass
+    return []
+
+
+def record_app_updates_history(new_entries: List[Dict[str, Any]]) -> None:
+    if not new_entries:
+        return
+    CACHE_ROOT.mkdir(parents=True, exist_ok=True)
+    existing = load_app_updates_history()
+    combined = new_entries + existing
+    trimmed = combined[:MAX_APP_HISTORY]
+    tmp = APP_UPDATES_HISTORY_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(trimmed, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(APP_UPDATES_HISTORY_FILE)
+
+
 def check_all() -> Dict[str, Any]:
-    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         f_void = pool.submit(check_void_updates)
         f_shell = pool.submit(check_shell_updates)
         f_dots = pool.submit(check_dots_updates)
         f_cli = pool.submit(check_cli_updates)
         f_dotfiles = pool.submit(check_dotfiles_repo)
+        f_apps = pool.submit(check_apps_updates)
 
         void_info = f_void.result()
         shell_info = f_shell.result()
         dots_info = f_dots.result()
         cli_info = f_cli.result()
         dotfiles_info = f_dotfiles.result()
+        apps_info = f_apps.result()
 
     protection_info = check_protection_status()
     changelog = build_unified_changelog(void_info, shell_info, dots_info, cli_info, dotfiles_info)
@@ -1395,6 +1580,7 @@ def check_all() -> Dict[str, Any]:
         "dots": dots_info,
         "cli": cli_info,
         "dotfiles": dotfiles_info,
+        "apps": apps_info,
         "protection": protection_info,
         "changelog": changelog,
     }
@@ -1871,9 +2057,187 @@ def run_sync_dotfiles_pipeline(commit_msg: str = "", ndjson: bool = True) -> int
     return 0 if ok else 1
 
 
+def _snapshot_flatpak_versions(flatpak_bin: str) -> Dict[str, Tuple[str, str]]:
+    res = run_cmd([flatpak_bin, "list", "--columns=application,name,version"], timeout=20)
+    out: Dict[str, Tuple[str, str]] = {}
+    if res.returncode == 0:
+        for line in res.stdout.splitlines():
+            cols = line.split("\t")
+            if len(cols) >= 2:
+                app_id = cols[0].strip()
+                name = cols[1].strip() or app_id
+                ver = cols[2].strip() if len(cols) >= 3 else ""
+                if app_id:
+                    out[app_id] = (name, ver)
+    return out
+
+
+def _snapshot_appman_versions(appman_bin: str) -> Dict[str, str]:
+    res = run_cmd([appman_bin, "-f"], timeout=15, env={"LC_ALL": "C.UTF-8"})
+    out: Dict[str, str] = {}
+    if res.returncode == 0:
+        ansi_re = re.compile(r"\x1b\[[0-9;]*[mK]")
+        for raw in res.stdout.splitlines():
+            line = ansi_re.sub("", raw).strip()
+            if line.startswith("◆ "):
+                parts = [p.strip() for p in line[2:].split("|")]
+                if len(parts) >= 2:
+                    out[parts[0]] = parts[1].replace("✓", "").strip()
+    return out
+
+
+def run_update_apps(reporter: UpdateReporter) -> Tuple[bool, str]:
+    flatpak_bin = shutil.which("flatpak")
+    appman_bin = shutil.which("appman")
+    if not appman_bin:
+        candidate = HOME / ".local" / "bin" / "appman"
+        if candidate.exists():
+            appman_bin = str(candidate)
+
+    if not flatpak_bin and not appman_bin:
+        reporter.stage("apps", "skipped", "Neither Flatpak nor AppMan is installed")
+        return True, ""
+
+    now_ts = int(time.time())
+    now_str = dt.datetime.fromtimestamp(now_ts).strftime("%Y-%m-%d %H:%M")
+    recorded_entries: List[Dict[str, Any]] = []
+    errors: List[str] = []
+
+    if flatpak_bin:
+        reporter.stage("apps", "flatpak", "Updating Flatpak apps & runtimes…")
+        before_fp = _snapshot_flatpak_versions(flatpak_bin)
+        pending_fp: Dict[str, Tuple[str, str]] = {}
+        res_pend = run_cmd(
+            [flatpak_bin, "remote-ls", "--updates", "--columns=application,name,version"],
+            timeout=25,
+        )
+        if res_pend.returncode == 0:
+            for line in res_pend.stdout.splitlines():
+                cols = line.split("\t")
+                if len(cols) >= 2:
+                    app_id = cols[0].strip()
+                    name = cols[1].strip() or app_id
+                    ver = cols[2].strip() if len(cols) >= 3 else ""
+                    if app_id:
+                        pending_fp[app_id] = (name, ver)
+
+        fp_lines: List[str] = []
+
+        def on_fp_line(line: str) -> None:
+            fp_lines.append(line)
+            reporter.log(f"[flatpak] {line}")
+
+        rc_fp = stream_process([flatpak_bin, "update", "-y", "--noninteractive"], on_fp_line)
+        after_fp = _snapshot_flatpak_versions(flatpak_bin)
+
+        if rc_fp != 0:
+            errors.append(f"flatpak update exited with code {rc_fp}")
+
+        # Record any Flatpak apps/runtimes that were pending and are no longer or changed version
+        updated_fp_ids: set[str] = set()
+        for app_id, (name, new_ver_after) in after_fp.items():
+            old_ver = before_fp.get(app_id, ("", ""))[1]
+            if app_id in pending_fp or (old_ver and new_ver_after and old_ver != new_ver_after):
+                updated_fp_ids.add(app_id)
+                recorded_entries.append(
+                    {
+                        "id": app_id,
+                        "name": name,
+                        "source": "flatpak",
+                        "oldVersion": old_ver,
+                        "newVersion": new_ver_after or pending_fp.get(app_id, ("", ""))[1] or "updated",
+                        "status": "updated",
+                        "timestamp": now_ts,
+                        "timeStr": now_str,
+                    }
+                )
+        # Fallback: parse "Updating <id>..." lines if not caught by snapshot diff
+        for line in fp_lines:
+            m = re.search(r"\b(?:Updating|Updated)\s+([A-Za-z0-9_.-]+\.[A-Za-z0-9_.-]+)", line)
+            if m:
+                app_id = m.group(1)
+                if app_id not in updated_fp_ids:
+                    updated_fp_ids.add(app_id)
+                    name = after_fp.get(app_id, (app_id, ""))[0]
+                    recorded_entries.append(
+                        {
+                            "id": app_id,
+                            "name": name,
+                            "source": "flatpak",
+                            "oldVersion": before_fp.get(app_id, ("", ""))[1],
+                            "newVersion": after_fp.get(app_id, ("", "updated"))[1] or "updated",
+                            "status": "updated",
+                            "timestamp": now_ts,
+                            "timeStr": now_str,
+                        }
+                    )
+
+    if appman_bin:
+        reporter.stage("apps", "appman", "Checking & updating AppMan apps…")
+        before_am = _snapshot_appman_versions(appman_bin)
+        am_lines: List[str] = []
+        ansi_re = re.compile(r"\x1b\[[0-9;]*[mK]")
+
+        def on_am_line(line: str) -> None:
+            clean = ansi_re.sub("", line).strip()
+            if clean:
+                am_lines.append(clean)
+                reporter.log(f"[appman] {clean}")
+
+        rc_am = stream_process([appman_bin, "-u"], on_am_line)
+        after_am = _snapshot_appman_versions(appman_bin)
+
+        if rc_am != 0:
+            errors.append(f"appman -u exited with code {rc_am}")
+
+        updated_am_names: set[str] = set()
+        for app_name, new_ver in after_am.items():
+            old_ver = before_am.get(app_name, "")
+            if old_ver and new_ver and old_ver != new_ver:
+                updated_am_names.add(app_name)
+                recorded_entries.append(
+                    {
+                        "id": app_name,
+                        "name": app_name,
+                        "source": "appman",
+                        "oldVersion": old_ver,
+                        "newVersion": new_ver,
+                        "status": "updated",
+                        "timestamp": now_ts,
+                        "timeStr": now_str,
+                    }
+                )
+
+        for line in am_lines:
+            # AppMan prints lines like: `◆ <app> : ... updated` or `<app> has been updated`
+            m = re.match(r"^(?:[◆✔•]\s*)?([a-zA-Z0-9._-]+)\b.*?\bupdated\b", line, re.IGNORECASE)
+            if m:
+                app_name = m.group(1)
+                if app_name in after_am and app_name not in updated_am_names:
+                    updated_am_names.add(app_name)
+                    recorded_entries.append(
+                        {
+                            "id": app_name,
+                            "name": app_name,
+                            "source": "appman",
+                            "oldVersion": before_am.get(app_name, ""),
+                            "newVersion": after_am.get(app_name, "updated"),
+                            "status": "updated",
+                            "timestamp": now_ts,
+                            "timeStr": now_str,
+                        }
+                    )
+
+    if recorded_entries:
+        record_app_updates_history(recorded_entries)
+        reporter.log(f"Recorded {len(recorded_entries)} updated app(s) to history.")
+
+    return len(errors) == 0, "; ".join(errors)
+
+
 def run_update_pipeline(target: str, ndjson: bool = True) -> int:
     reporter = UpdateReporter(ndjson=ndjson)
-    valid_targets = ("all", "void", "dots", "cli", "shell")
+    valid_targets = ("all", "void", "dots", "cli", "shell", "apps")
     if target not in valid_targets:
         err = f"Invalid update target '{target}'. Expected one of {valid_targets}."
         if ndjson:
@@ -1883,7 +2247,7 @@ def run_update_pipeline(target: str, ndjson: bool = True) -> int:
         return 1
 
     # Order guarantees Void updates Hyprland before Shell checks its Hyprland version gate
-    steps = ["void", "dots", "cli", "shell"] if target == "all" else [target]
+    steps = ["void", "dots", "cli", "shell", "apps"] if target == "all" else [target]
 
     overall_ok = True
     errors: List[str] = []
@@ -1901,6 +2265,8 @@ def run_update_pipeline(target: str, ndjson: bool = True) -> int:
         elif step == "shell":
             ok, rst, err = run_update_shell(reporter)
             needs_shell_restart = needs_shell_restart or rst
+        elif step == "apps":
+            ok, err = run_update_apps(reporter)
         else:
             ok, err = False, f"Unknown step {step}"
 

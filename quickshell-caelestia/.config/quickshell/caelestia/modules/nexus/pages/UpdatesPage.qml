@@ -18,6 +18,9 @@ PageBase {
     property bool shellExpanded: false
     property bool dotsExpanded: false
     property bool cliExpanded: false
+    property bool appsPendingExpanded: false
+    property bool appsRecentExpanded: false
+    property bool appsManagedExpanded: false
     property bool changelogExpanded: true
     property bool changelogShowAll: false
     property string changelogFilter: "all"
@@ -1785,6 +1788,531 @@ PageBase {
                     shortHash: modelData.shortHash
                     subject: modelData.subject
                     relTime: modelData.relTime || ""
+                }
+            }
+        }
+
+        // ── App Updaters Section ─────────────────────────────────────────────
+        SectionHeader {
+            text: Tr.tr("App updaters")
+        }
+
+        // Summary Row
+        ConnectedRect {
+            id: appsSummaryCard
+
+            readonly property int appmanCnt: Updates.appsInfo?.appmanCount ?? 0
+            readonly property int flatpakCnt: Updates.appsInfo?.flatpakCount ?? 0
+            readonly property bool hasAnyManager: (Updates.appsInfo?.appmanAvailable ?? false) || (Updates.appsInfo?.flatpakAvailable ?? false)
+
+            Layout.fillWidth: true
+            first: true
+            last: false
+            implicitHeight: appsSummaryLayout.implicitHeight + Tokens.padding.large * 2
+            color: Colours.tPalette.m3surfaceContainer
+
+            RowLayout {
+                id: appsSummaryLayout
+
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: Tokens.padding.largeIncreased
+                anchors.rightMargin: Tokens.padding.largeIncreased
+                spacing: Tokens.spacing.medium
+
+                StyledRect {
+                    implicitWidth: 38
+                    implicitHeight: 38
+                    radius: Tokens.rounding.full
+                    color: Updates.appsPendingCount > 0
+                        ? Colours.palette.m3primaryContainer
+                        : Colours.palette.m3surfaceContainerHighest
+
+                    MaterialIcon {
+                        anchors.centerIn: parent
+                        text: "install_desktop"
+                        fill: Updates.appsPendingCount > 0 ? 1 : 0
+                        color: Updates.appsPendingCount > 0
+                            ? Colours.palette.m3onPrimaryContainer
+                            : Colours.palette.m3onSurfaceVariant
+                        fontStyle: Tokens.font.icon.medium
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    spacing: 0
+
+                    StyledText {
+                        Layout.fillWidth: true
+                        text: Tr.tr("AppMan & Flatpak apps")
+                        font: Tokens.font.body.medium
+                        elide: Text.ElideRight
+                    }
+
+                    StyledText {
+                        Layout.fillWidth: true
+                        font: Tokens.font.label.small
+                        color: Colours.palette.m3onSurfaceVariant
+                        elide: Text.ElideRight
+                        text: appsSummaryCard.hasAnyManager
+                            ? Tr.tr("%1 AppMan · %2 Flatpak · %3 pending")
+                                .arg(appsSummaryCard.appmanCnt)
+                                .arg(appsSummaryCard.flatpakCnt)
+                                .arg(Updates.appsPendingCount)
+                            : Tr.tr("Neither AppMan nor Flatpak detected")
+                    }
+                }
+
+                StatusPill {
+                    text: Updates.appsPendingCount > 0
+                        ? Tr.tr("%1 pending").arg(Updates.appsPendingCount)
+                        : Tr.tr("Up to date")
+                    pillColour: Updates.appsPendingCount > 0
+                        ? Colours.palette.m3primaryContainer
+                        : Colours.palette.m3surfaceContainerHighest
+                    textColour: Updates.appsPendingCount > 0
+                        ? Colours.palette.m3onPrimaryContainer
+                        : Colours.palette.m3onSurfaceVariant
+                }
+
+                IconTextButton {
+                    type: Updates.appsPendingCount > 0 ? TextButton.Filled : TextButton.Tonal
+                    isRound: true
+                    icon: "download"
+                    text: Tr.tr("Update apps")
+                    disabled: Updates.busy || !appsSummaryCard.hasAnyManager
+                    onClicked: Updates.runUpdate("apps")
+                }
+
+                IconButton {
+                    type: IconButton.Tonal
+                    isRound: true
+                    icon: "terminal"
+                    disabled: !appsSummaryCard.hasAnyManager
+                    onClicked: Updates.openInFoot("apps")
+                }
+            }
+        }
+
+        // Pending App Updates (Expandable)
+        ConnectedRect {
+            id: appsPendingCard
+
+            readonly property var items: Updates.appsInfo?.pendingApps ?? []
+            readonly property bool hasDetails: items.length > 0
+
+            Layout.fillWidth: true
+            first: false
+            last: false
+            implicitHeight: appsPendingHeader.implicitHeight + Tokens.padding.medium * 2
+            color: root.appsPendingExpanded && hasDetails
+                ? Colours.layer(Colours.palette.m3surfaceContainerHigh, 2)
+                : Colours.tPalette.m3surfaceContainer
+
+            StateLayer {
+                disabled: !appsPendingCard.hasDetails
+                topLeftRadius: appsPendingCard.topLeftRadius
+                topRightRadius: appsPendingCard.topRightRadius
+                bottomLeftRadius: appsPendingCard.bottomLeftRadius
+                bottomRightRadius: appsPendingCard.bottomRightRadius
+                onClicked: root.appsPendingExpanded = !root.appsPendingExpanded
+            }
+
+            RowLayout {
+                id: appsPendingHeader
+
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: Tokens.padding.largeIncreased
+                anchors.rightMargin: Tokens.padding.largeIncreased
+                spacing: Tokens.spacing.medium
+
+                MaterialIcon {
+                    text: "upcoming"
+                    color: appsPendingCard.hasDetails ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
+                    fontStyle: Tokens.font.icon.medium
+                }
+
+                StyledText {
+                    Layout.fillWidth: true
+                    text: Tr.tr("Pending app updates")
+                    font: Tokens.font.body.medium
+                    elide: Text.ElideRight
+                }
+
+                StatusPill {
+                    text: appsPendingCard.items.length > 0
+                        ? Tr.tr("%1 ready").arg(appsPendingCard.items.length)
+                        : Tr.tr("None")
+                    pillColour: appsPendingCard.items.length > 0
+                        ? Colours.palette.m3primaryContainer
+                        : Colours.palette.m3surfaceContainerHighest
+                    textColour: appsPendingCard.items.length > 0
+                        ? Colours.palette.m3onPrimaryContainer
+                        : Colours.palette.m3onSurfaceVariant
+                }
+
+                MaterialIcon {
+                    visible: appsPendingCard.hasDetails
+                    text: "expand_more"
+                    color: Colours.palette.m3onSurfaceVariant
+                    fontStyle: Tokens.font.icon.medium
+                    rotation: root.appsPendingExpanded ? 180 : 0
+
+                    Behavior on rotation {
+                        Anim {}
+                    }
+                }
+            }
+        }
+
+        ColumnLayout {
+            visible: root.appsPendingExpanded && appsPendingCard.hasDetails
+            Layout.fillWidth: true
+            spacing: Tokens.spacing.extraSmall / 2
+
+            Repeater {
+                model: appsPendingCard.items
+
+                delegate: ConnectedRect {
+                    id: pendingAppRow
+
+                    required property var modelData
+
+                    Layout.fillWidth: true
+                    implicitHeight: pendingAppLayout.implicitHeight + Tokens.padding.small * 2
+                    color: Colours.tPalette.m3surfaceContainerLow
+
+                    RowLayout {
+                        id: pendingAppLayout
+
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: Tokens.padding.largeIncreased
+                        anchors.rightMargin: Tokens.padding.largeIncreased
+                        spacing: Tokens.spacing.medium
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            spacing: 0
+
+                            StyledText {
+                                Layout.fillWidth: true
+                                text: pendingAppRow.modelData.name || pendingAppRow.modelData.id
+                                font: Tokens.font.body.small
+                                elide: Text.ElideRight
+                            }
+
+                            StyledText {
+                                Layout.fillWidth: true
+                                visible: (pendingAppRow.modelData.id || "").length > 0 && pendingAppRow.modelData.id !== pendingAppRow.modelData.name
+                                text: pendingAppRow.modelData.branch
+                                    ? `${pendingAppRow.modelData.id} (${pendingAppRow.modelData.branch})`
+                                    : pendingAppRow.modelData.id
+                                font: Tokens.font.label.small
+                                color: Colours.palette.m3outline
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        StatusPill {
+                            text: pendingAppRow.modelData.kind === "runtime"
+                                ? `${pendingAppRow.modelData.source} · runtime`
+                                : (pendingAppRow.modelData.source || "app")
+                        }
+
+                        StyledText {
+                            font: Tokens.font.mono.small
+                            color: Colours.palette.m3onSurfaceVariant
+                            text: pendingAppRow.modelData.oldVersion && pendingAppRow.modelData.oldVersion !== pendingAppRow.modelData.newVersion
+                                ? `${pendingAppRow.modelData.oldVersion} → ${pendingAppRow.modelData.newVersion}`
+                                : (pendingAppRow.modelData.newVersion || "update")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Recently Updated Apps (Expandable)
+        ConnectedRect {
+            id: appsRecentCard
+
+            readonly property var items: Updates.appsInfo?.recentUpdatedApps ?? []
+
+            Layout.fillWidth: true
+            first: false
+            last: false
+            implicitHeight: appsRecentHeader.implicitHeight + Tokens.padding.medium * 2
+            color: root.appsRecentExpanded
+                ? Colours.layer(Colours.palette.m3surfaceContainerHigh, 2)
+                : Colours.tPalette.m3surfaceContainer
+
+            StateLayer {
+                topLeftRadius: appsRecentCard.topLeftRadius
+                topRightRadius: appsRecentCard.topRightRadius
+                bottomLeftRadius: appsRecentCard.bottomLeftRadius
+                bottomRightRadius: appsRecentCard.bottomRightRadius
+                onClicked: root.appsRecentExpanded = !root.appsRecentExpanded
+            }
+
+            RowLayout {
+                id: appsRecentHeader
+
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: Tokens.padding.largeIncreased
+                anchors.rightMargin: Tokens.padding.largeIncreased
+                spacing: Tokens.spacing.medium
+
+                MaterialIcon {
+                    text: "history"
+                    color: appsRecentCard.items.length > 0 ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
+                    fontStyle: Tokens.font.icon.medium
+                }
+
+                StyledText {
+                    Layout.fillWidth: true
+                    text: Tr.tr("Recently updated apps")
+                    font: Tokens.font.body.medium
+                    elide: Text.ElideRight
+                }
+
+                StatusPill {
+                    text: appsRecentCard.items.length > 0
+                        ? Tr.tr("%1 recorded").arg(appsRecentCard.items.length)
+                        : Tr.tr("Empty")
+                }
+
+                MaterialIcon {
+                    text: "expand_more"
+                    color: Colours.palette.m3onSurfaceVariant
+                    fontStyle: Tokens.font.icon.medium
+                    rotation: root.appsRecentExpanded ? 180 : 0
+
+                    Behavior on rotation {
+                        Anim {}
+                    }
+                }
+            }
+        }
+
+        ColumnLayout {
+            visible: root.appsRecentExpanded
+            Layout.fillWidth: true
+            spacing: Tokens.spacing.extraSmall / 2
+
+            ConnectedRect {
+                visible: appsRecentCard.items.length === 0
+                Layout.fillWidth: true
+                implicitHeight: emptyRecentTxt.implicitHeight + Tokens.padding.medium * 2
+                color: Colours.tPalette.m3surfaceContainerLow
+
+                StyledText {
+                    id: emptyRecentTxt
+
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.leftMargin: Tokens.padding.largeIncreased
+                    anchors.rightMargin: Tokens.padding.largeIncreased
+                    font: Tokens.font.body.small
+                    color: Colours.palette.m3onSurfaceVariant
+                    text: Tr.tr("No app updates recorded yet — click 'Update apps' to run AppMan & Flatpak updates.")
+                    wrapMode: Text.WordWrap
+                }
+            }
+
+            Repeater {
+                model: appsRecentCard.items
+
+                delegate: ConnectedRect {
+                    id: recentAppRow
+
+                    required property var modelData
+
+                    Layout.fillWidth: true
+                    implicitHeight: recentAppLayout.implicitHeight + Tokens.padding.small * 2
+                    color: Colours.tPalette.m3surfaceContainerLow
+
+                    RowLayout {
+                        id: recentAppLayout
+
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: Tokens.padding.largeIncreased
+                        anchors.rightMargin: Tokens.padding.largeIncreased
+                        spacing: Tokens.spacing.medium
+
+                        StyledText {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: recentAppRow.modelData.name || recentAppRow.modelData.id
+                            font: Tokens.font.body.small
+                            elide: Text.ElideRight
+                        }
+
+                        StatusPill {
+                            text: recentAppRow.modelData.source || "app"
+                            pillColour: recentAppRow.modelData.source === "appman"
+                                ? Colours.palette.m3secondaryContainer
+                                : Colours.palette.m3primaryContainer
+                            textColour: recentAppRow.modelData.source === "appman"
+                                ? Colours.palette.m3onSecondaryContainer
+                                : Colours.palette.m3onPrimaryContainer
+                        }
+
+                        StyledText {
+                            font: Tokens.font.mono.small
+                            color: Colours.palette.m3onSurfaceVariant
+                            text: recentAppRow.modelData.oldVersion && recentAppRow.modelData.oldVersion !== recentAppRow.modelData.newVersion
+                                ? `${recentAppRow.modelData.oldVersion} → ${recentAppRow.modelData.newVersion}`
+                                : (recentAppRow.modelData.newVersion || recentAppRow.modelData.status || "updated")
+                        }
+
+                        StyledText {
+                            visible: (recentAppRow.modelData.timeStr || "").length > 0
+                            font: Tokens.font.label.small
+                            color: Colours.palette.m3outline
+                            text: recentAppRow.modelData.timeStr || ""
+                        }
+                    }
+                }
+            }
+        }
+
+        // Managed Apps (Expandable)
+        ConnectedRect {
+            id: appsManagedCard
+
+            readonly property var items: Updates.appsInfo?.installedApps ?? []
+            readonly property bool hasDetails: items.length > 0
+
+            Layout.fillWidth: true
+            first: false
+            last: !(root.appsManagedExpanded && hasDetails)
+            implicitHeight: appsManagedHeader.implicitHeight + Tokens.padding.medium * 2
+            color: root.appsManagedExpanded && hasDetails
+                ? Colours.layer(Colours.palette.m3surfaceContainerHigh, 2)
+                : Colours.tPalette.m3surfaceContainer
+
+            StateLayer {
+                disabled: !appsManagedCard.hasDetails
+                topLeftRadius: appsManagedCard.topLeftRadius
+                topRightRadius: appsManagedCard.topRightRadius
+                bottomLeftRadius: appsManagedCard.bottomLeftRadius
+                bottomRightRadius: appsManagedCard.bottomRightRadius
+                onClicked: root.appsManagedExpanded = !root.appsManagedExpanded
+            }
+
+            RowLayout {
+                id: appsManagedHeader
+
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: Tokens.padding.largeIncreased
+                anchors.rightMargin: Tokens.padding.largeIncreased
+                spacing: Tokens.spacing.medium
+
+                MaterialIcon {
+                    text: "apps"
+                    color: Colours.palette.m3onSurfaceVariant
+                    fontStyle: Tokens.font.icon.medium
+                }
+
+                StyledText {
+                    Layout.fillWidth: true
+                    text: Tr.tr("Managed apps")
+                    font: Tokens.font.body.medium
+                    elide: Text.ElideRight
+                }
+
+                StatusPill {
+                    text: Tr.tr("%1 installed").arg(appsManagedCard.items.length)
+                }
+
+                MaterialIcon {
+                    visible: appsManagedCard.hasDetails
+                    text: "expand_more"
+                    color: Colours.palette.m3onSurfaceVariant
+                    fontStyle: Tokens.font.icon.medium
+                    rotation: root.appsManagedExpanded ? 180 : 0
+
+                    Behavior on rotation {
+                        Anim {}
+                    }
+                }
+            }
+        }
+
+        ColumnLayout {
+            visible: root.appsManagedExpanded && appsManagedCard.hasDetails
+            Layout.fillWidth: true
+            spacing: Tokens.spacing.extraSmall / 2
+
+            Repeater {
+                model: appsManagedCard.items
+
+                delegate: ConnectedRect {
+                    id: managedAppRow
+
+                    required property var modelData
+                    required property int index
+
+                    Layout.fillWidth: true
+                    last: index === appsManagedCard.items.length - 1
+                    implicitHeight: managedAppLayout.implicitHeight + Tokens.padding.small * 2
+                    color: Colours.tPalette.m3surfaceContainerLow
+
+                    RowLayout {
+                        id: managedAppLayout
+
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: Tokens.padding.largeIncreased
+                        anchors.rightMargin: Tokens.padding.largeIncreased
+                        spacing: Tokens.spacing.medium
+
+                        StyledText {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: managedAppRow.modelData.name || managedAppRow.modelData.id
+                            font: Tokens.font.body.small
+                            elide: Text.ElideRight
+                        }
+
+                        StatusPill {
+                            text: managedAppRow.modelData.source || "app"
+                            pillColour: managedAppRow.modelData.source === "appman"
+                                ? Colours.palette.m3secondaryContainer
+                                : Colours.palette.m3primaryContainer
+                            textColour: managedAppRow.modelData.source === "appman"
+                                ? Colours.palette.m3onSecondaryContainer
+                                : Colours.palette.m3onPrimaryContainer
+                        }
+
+                        StyledText {
+                            font: Tokens.font.mono.small
+                            color: Colours.palette.m3onSurfaceVariant
+                            text: managedAppRow.modelData.version || "—"
+                        }
+
+                        StyledText {
+                            visible: (managedAppRow.modelData.size || "").length > 0
+                            font: Tokens.font.label.small
+                            color: Colours.palette.m3outline
+                            text: managedAppRow.modelData.size || ""
+                        }
+                    }
                 }
             }
         }

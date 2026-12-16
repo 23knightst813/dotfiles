@@ -64,26 +64,15 @@ StyledRect {
                 line2Color: Colours.palette.m3tertiary
                 line2FillAlpha: 0.2
                 maxValue: smoothMax
+                slideProgress: 1
                 historyLength: NetworkUsage.historyLength
 
                 Connections {
                     function onValuesChanged(): void {
                         sparkline.targetMax = Math.max(NetworkUsage.downloadBuffer.maximum, NetworkUsage.uploadBuffer.maximum, 1024);
-                        slideAnim.restart();
                     }
 
                     target: NetworkUsage.downloadBuffer
-                }
-
-                NumberAnimation {
-                    id: slideAnim
-
-                    target: sparkline
-                    property: "slideProgress"
-                    from: 0
-                    to: 1
-                    easing.type: Easing.Linear
-                    duration: GlobalConfig.dashboard.resourceUpdateInterval
                 }
 
                 Behavior on smoothMax {

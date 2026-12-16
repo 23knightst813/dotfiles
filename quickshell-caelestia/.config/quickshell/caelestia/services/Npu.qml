@@ -110,15 +110,17 @@ Singleton {
             if (isNaN(busyUs))
                 return;
 
-            if (root._lastBusyUs >= 0 && nowMs > root._lastSampleMs) {
+            if (root._lastBusyUs >= 0 && (nowMs - root._lastSampleMs) >= 100) {
                 const deltaBusyUs = busyUs >= root._lastBusyUs ? (busyUs - root._lastBusyUs) : 0;
                 const deltaWallUs = (nowMs - root._lastSampleMs) * 1000.0;
                 root.percentage = Math.max(0, Math.min(1, deltaBusyUs / deltaWallUs));
-            } else {
+                root._lastBusyUs = busyUs;
+                root._lastSampleMs = nowMs;
+            } else if (root._lastBusyUs < 0) {
                 root.percentage = 0;
+                root._lastBusyUs = busyUs;
+                root._lastSampleMs = nowMs;
             }
-            root._lastBusyUs = busyUs;
-            root._lastSampleMs = nowMs;
         }
     }
 
@@ -161,8 +163,11 @@ Singleton {
         path: root.available ? `${root.devicePath}/power/runtime_status` : ""
         onLoaded: {
             const s = text().trim();
-            if (s)
+            if (s) {
                 root.runtimeStatus = s;
+                if (s === "suspended")
+                    root.currentFreq = 0;
+            }
         }
     }
 

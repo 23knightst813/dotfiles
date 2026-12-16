@@ -87,6 +87,19 @@ Singleton {
         commits: []
     })
 
+    property var appsInfo: ({
+        ok: true,
+        error: "",
+        appmanAvailable: false,
+        flatpakAvailable: false,
+        pendingCount: 0,
+        pendingApps: [],
+        installedApps: [],
+        appmanCount: 0,
+        flatpakCount: 0,
+        recentUpdatedApps: []
+    })
+
     property var protectionInfo: ({
         symlinksHealthy: true,
         healthyCount: 0,
@@ -127,15 +140,17 @@ Singleton {
     readonly property int shellPendingCount: shellInfo?.commitsBehind ?? 0
     readonly property int dotsPendingCount: dotsInfo?.commitsBehind ?? 0
     readonly property int cliPendingCount: cliInfo?.commitsBehind ?? 0
+    readonly property int appsPendingCount: appsInfo?.pendingCount ?? 0
 
     readonly property int componentsWithUpdates:
         (voidPendingCount > 0 ? 1 : 0) +
         (shellPendingCount > 0 ? 1 : 0) +
         (dotsPendingCount > 0 ? 1 : 0) +
-        (cliPendingCount > 0 ? 1 : 0)
+        (cliPendingCount > 0 ? 1 : 0) +
+        (appsPendingCount > 0 ? 1 : 0)
 
     readonly property int totalUpdateCount:
-        voidPendingCount + shellPendingCount + dotsPendingCount + cliPendingCount
+        voidPendingCount + shellPendingCount + dotsPendingCount + cliPendingCount + appsPendingCount
 
     readonly property bool hasPrecheckConflicts:
         !(shellInfo?.mergeClean ?? true) || !(dotsInfo?.mergeClean ?? true)
@@ -282,6 +297,8 @@ Singleton {
             root.dotsInfo = data.dots;
         if (data.cli)
             root.cliInfo = data.cli;
+        if (data.apps)
+            root.appsInfo = data.apps;
         if (data.dotfiles)
             root.dotfilesInfo = data.dotfiles;
         if (data.protection)

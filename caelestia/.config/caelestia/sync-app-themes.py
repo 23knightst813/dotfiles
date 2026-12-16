@@ -13,10 +13,10 @@ from pathlib import Path
 
 SCHEME_STATE = Path.home() / ".local/state/caelestia/scheme.json"
 
-ZAPFAST_CONFIG_DIR = Path.home() / ".var/app/rocks.zapfast.ZapFast/config/zapfast"
+ZAPFAST_CONFIG_DIR = Path.home() / ".config/zapfast"
 ZAPFAST_THEME_FILE = ZAPFAST_CONFIG_DIR / "themes/Caelestia.json"
 
-SPOTIFAST_CONFIG_DIR = Path.home() / ".var/app/rocks.spotifast.Spotifast/config/spotifast"
+SPOTIFAST_CONFIG_DIR = Path.home() / ".config/spotifast"
 SPOTIFAST_THEME_FILE = SPOTIFAST_CONFIG_DIR / "themes/Caelestia.json"
 
 
@@ -147,12 +147,13 @@ def _atomic_write(path: Path, content: str) -> None:
         raise
 
 
-def _reload_flatpak_themes(app_id: str, command: str) -> None:
-    if not shutil.which("flatpak"):
+def _reload_native_themes(command: str) -> None:
+    exe = shutil.which(command) or str(Path.home() / ".local/bin" / command)
+    if not Path(exe).is_file():
         return
     try:
         subprocess.run(
-            ["flatpak", "run", f"--command={command}", app_id, "reload-themes"],
+            [exe, "reload-themes"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=5,
@@ -172,12 +173,12 @@ def main() -> int:
     if ZAPFAST_CONFIG_DIR.is_dir():
         payload = json.dumps(_build_zapfast_palette(mode, colours), indent=2) + "\n"
         _atomic_write(ZAPFAST_THEME_FILE, payload)
-        _reload_flatpak_themes("rocks.zapfast.ZapFast", "zapfast")
+        _reload_native_themes("zapfast")
 
     if SPOTIFAST_CONFIG_DIR.is_dir():
         payload = json.dumps(_build_spotifast_palette(mode, colours), indent=2) + "\n"
         _atomic_write(SPOTIFAST_THEME_FILE, payload)
-        _reload_flatpak_themes("rocks.spotifast.Spotifast", "spotifast")
+        _reload_native_themes("spotifast")
 
     return 0
 
