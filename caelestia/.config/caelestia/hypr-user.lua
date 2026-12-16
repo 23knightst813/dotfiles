@@ -74,7 +74,7 @@ end)
 -- GloView (macOS Mission Control overview) ------------------------------------
 
 hl.on("hyprland.start", function()
-    hl.exec_cmd("hyprpm reload -n")
+    hl.exec_cmd("hyprpm reload")
     hl.exec_cmd("pgrep -u $(id -u) -x bt-agent >/dev/null || exec " .. home .. "/.local/bin/bt-agent")
 end)
 
