@@ -81,10 +81,15 @@ Singleton {
         currentVersion: "",
         currentRev: "",
         shortCurrentRev: "",
+        targetRev: "",
+        shortTargetRev: "",
         latestRev: "",
         shortLatestRev: "",
         commitsBehind: 0,
-        commits: []
+        gatedCommitsCount: 0,
+        gatedReason: "",
+        commits: [],
+        gatedCommits: []
     })
 
     property var appsInfo: ({

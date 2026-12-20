@@ -1659,7 +1659,9 @@ PageBase {
             id: cliCard
 
             readonly property var commitsList: Updates.cliInfo?.commits ?? []
-            readonly property bool hasDetails: commitsList.length > 0
+            readonly property var gatedCommits: Updates.cliInfo?.gatedCommits ?? []
+            readonly property int gatedCnt: Updates.cliInfo?.gatedCommitsCount ?? 0
+            readonly property bool hasDetails: commitsList.length > 0 || gatedCommits.length > 0
 
             Layout.fillWidth: true
             first: false
@@ -1730,6 +1732,14 @@ PageBase {
                 }
 
                 StatusPill {
+                    visible: cliCard.gatedCnt > 0
+                    icon: "lock_clock"
+                    text: Tr.tr("%1 gated (C++ rewrite)").arg(cliCard.gatedCnt)
+                    pillColour: Colours.palette.m3tertiaryContainer
+                    textColour: Colours.palette.m3onTertiaryContainer
+                }
+
+                StatusPill {
                     text: Updates.cliPendingCount > 0
                         ? Tr.tr("%1 new").arg(Updates.cliPendingCount)
                         : Tr.tr("Up to date")
@@ -1784,10 +1794,59 @@ PageBase {
                     required property var modelData
                     required property int index
 
-                    last: index === (Updates.cliInfo?.commits ?? []).length - 1
+                    last: index === (Updates.cliInfo?.commits ?? []).length - 1 && cliCard.gatedCnt === 0
                     shortHash: modelData.shortHash
                     subject: modelData.subject
                     relTime: modelData.relTime || ""
+                    gated: false
+                }
+            }
+
+            ConnectedRect {
+                visible: cliCard.gatedCnt > 0
+                Layout.fillWidth: true
+                implicitHeight: cliGateNotice.implicitHeight + Tokens.padding.medium * 2
+                color: Colours.tPalette.m3surfaceContainerHigh
+
+                RowLayout {
+                    id: cliGateNotice
+
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.leftMargin: Tokens.padding.largeIncreased
+                    anchors.rightMargin: Tokens.padding.largeIncreased
+                    spacing: Tokens.spacing.small
+
+                    MaterialIcon {
+                        text: "verified"
+                        color: Colours.palette.m3tertiary
+                        fontStyle: Tokens.font.icon.small
+                    }
+
+                    StyledText {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        font: Tokens.font.label.small
+                        color: Colours.palette.m3onSurfaceVariant
+                        text: Tr.tr("Compatibility gate: %1. Kept on the last Python CLI release until Shell & Hyprland migrate to caelestia-lib:")
+                            .arg(Updates.cliInfo?.gatedReason ?? "")
+                    }
+                }
+            }
+
+            Repeater {
+                model: Updates.cliInfo?.gatedCommits ?? []
+
+                delegate: CommitRow {
+                    required property var modelData
+                    required property int index
+
+                    last: index === (Updates.cliInfo?.gatedCommits ?? []).length - 1
+                    shortHash: modelData.shortHash
+                    subject: modelData.subject
+                    relTime: modelData.relTime || ""
+                    gated: true
                 }
             }
         }

@@ -45,9 +45,10 @@ hl.bind("SUPER + ALT + SHIFT + M", hl.dsp.window.move({ workspace = "special:mus
 hl.bind("SUPER + ALT + SHIFT + D", hl.dsp.window.move({ workspace = "special:communication" }))
 hl.bind("SUPER + ALT + SHIFT + R", hl.dsp.window.move({ workspace = "special:todo" }))
 
--- Auto-move Spotifast and ZapFast into their special workspaces
+-- Auto-move Spotifast, ZapFast, and Discord Phoenix into their special workspaces
 hl.window_rule({ match = { class = "spotifast" }, workspace = "special:music" })
 hl.window_rule({ match = { class = "zapfast" }, workspace = "special:communication" })
+hl.window_rule({ match = { class = "com.discord.libdiscord" }, workspace = "special:communication" })
 
 -- On-demand OneDrive sync for Terraria saves on game open/close (replaces 24/7 onedrive --monitor)
 local function is_terraria_window(win)

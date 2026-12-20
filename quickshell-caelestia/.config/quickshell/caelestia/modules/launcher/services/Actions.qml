@@ -24,7 +24,18 @@ Searcher {
 
         model: {
             const enableDangerous = GlobalConfig.launcher.enableDangerousActions;
-            return GlobalConfig.launcher.actions.values.filter(a => a.enabled && (enableDangerous || !a.dangerous));
+            const actions = GlobalConfig.launcher.actions.values.filter(a => a.enabled && (enableDangerous || !a.dangerous));
+            const hasGame = actions.some(a => a.command && a.command.length > 1 && a.command[0] === "autocomplete" && a.command[1] === "game");
+            if (!hasGame)
+                actions.push({
+                    name: "Game",
+                    description: "Launch an installed game",
+                    icon: "sports_esports",
+                    command: ["autocomplete", "game"],
+                    enabled: true,
+                    dangerous: false
+                });
+            return actions;
         }
 
         Action {}

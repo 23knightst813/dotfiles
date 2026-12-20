@@ -1,0 +1,54 @@
+#!/bin/sh
+# PAM session helper: unseal login.keyring password from TPM 2.0 and start
+# gnome-keyring-daemon --daemonize --login unlocked before pam_gnome_keyring.so.
+set -eu
+
+[ "${PAM_TYPE:-}" = "open_session" ] || exit 0
+user="${PAM_USER:-}"
+[ -n "$user" ] || exit 0
+
+# Guard against path traversal in PAM_USER
+case "$user" in
+    */*|.*|"") exit 0 ;;
+esac
+
+secret_dir="/var/lib/tpm2-keyring/$user"
+[ -r "$secret_dir/secret.pub" ] && [ -r "$secret_dir/secret.priv" ] || exit 0
+[ -c /dev/tpmrm0 ] || exit 0
+[ -x /usr/bin/gnome-keyring-daemon ] || exit 0
+
+passwd_entry=$(getent passwd "$user" 2>/dev/null) || exit 0
+uid=$(printf '%s' "$passwd_entry" | cut -d: -f3)
+gid=$(printf '%s' "$passwd_entry" | cut -d: -f4)
+home=$(printf '%s' "$passwd_entry" | cut -d: -f6)
+[ -n "$uid" ] && [ -n "$gid" ] && [ -d "$home" ] || exit 0
+
+# Do not spawn a duplicate daemon if one is already running for this user.
+if pgrep -u "$uid" -x gnome-keyring-daemon >/dev/null 2>&1; then
+    exit 0
+fi
+
+runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$uid}"
+[ -d "$runtime_dir" ] || exit 0
+
+umask 077
+tmp=$(mktemp -d /run/tpm2-keyring.XXXXXX) || exit 0
+trap 'rm -rf "$tmp"' EXIT INT TERM
+
+export TPM2TOOLS_TCTI="device:/dev/tpmrm0"
+tpm2_createprimary -Q -C o -g sha256 -G ecc -c "$tmp/primary.ctx" >/dev/null 2>&1 || exit 0
+tpm2_load -Q -C "$tmp/primary.ctx" -u "$secret_dir/secret.pub" -r "$secret_dir/secret.priv" -c "$tmp/secret.ctx" >/dev/null 2>&1 || exit 0
+
+# gnome-keyring-daemon --login reads all of stdin (including newlines) as the password,
+# so pipe tpm2_unseal's exact raw bytes directly with no trailing newline.
+tpm2_unseal -c "$tmp/secret.ctx" 2>/dev/null | \
+    /usr/bin/setpriv --reuid="$uid" --regid="$gid" --init-groups \
+        /usr/bin/env -i \
+        HOME="$home" \
+        USER="$user" \
+        LOGNAME="$user" \
+        PATH="/usr/local/bin:/usr/bin:/bin" \
+        XDG_RUNTIME_DIR="$runtime_dir" \
+        /usr/bin/gnome-keyring-daemon --daemonize --login >/dev/null 2>&1 || true
+
+exit 0

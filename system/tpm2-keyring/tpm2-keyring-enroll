@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Interactively seal a user's login.keyring password into the system TPM 2.0
+# for automatic unlock on fingerprint login via /usr/local/libexec/tpm2-keyring-unlock.
+set -euo pipefail
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Error: run with sudo: sudo tpm2-keyring-enroll [username]" >&2
+    exit 1
+fi
+
+target_user="${1:-${SUDO_USER:-}}"
+if [ -z "$target_user" ] || [ "$target_user" = "root" ]; then
+    echo "Usage: sudo tpm2-keyring-enroll <username>" >&2
+    exit 1
+fi
+
+case "$target_user" in
+    */*|.*) echo "Error: invalid username" >&2; exit 1 ;;
+esac
+
+if ! getent passwd "$target_user" >/dev/null 2>&1; then
+    echo "Error: user '$target_user' does not exist" >&2
+    exit 1
+fi
+
+if [ ! -c /dev/tpmrm0 ]; then
+    echo "Error: /dev/tpmrm0 not found" >&2
+    exit 1
+fi
+
+exec 3<>/dev/tty
+printf 'Enter login keyring password for %s: ' "$target_user" >&3
+IFS= read -rs pw1 <&3
+printf '\n' >&3
+if [ -z "$pw1" ]; then
+    echo "Error: password cannot be empty" >&2
+    exit 1
+fi
+
+printf 'Confirm login keyring password: ' >&3
+IFS= read -rs pw2 <&3
+printf '\n' >&3
+exec 3>&-
+
+if [ "$pw1" != "$pw2" ]; then
+    unset pw1 pw2
+    echo "Error: passwords do not match" >&2
+    exit 1
+fi
+unset pw2
+
+umask 077
+tmp=$(mktemp -d /run/tpm2-enroll.XXXXXX)
+trap 'unset pw1; rm -rf "$tmp"' EXIT INT TERM
+
+export TPM2TOOLS_TCTI="device:/dev/tpmrm0"
+tpm2_createprimary -Q -C o -g sha256 -G ecc -c "$tmp/primary.ctx"
+printf '%s' "$pw1" | tpm2_create -Q -C "$tmp/primary.ctx" -g sha256 -i - -u "$tmp/secret.pub" -r "$tmp/secret.priv"
+
+# Verify round-trip unseal matches exact bytes without printing the password
+expected_hash=$(printf '%s' "$pw1" | sha256sum | awk '{print $1}')
+unset pw1
+tpm2_load -Q -C "$tmp/primary.ctx" -u "$tmp/secret.pub" -r "$tmp/secret.priv" -c "$tmp/secret.ctx"
+actual_hash=$(tpm2_unseal -c "$tmp/secret.ctx" | sha256sum | awk '{print $1}')
+if [ "$expected_hash" != "$actual_hash" ]; then
+    echo "Error: TPM round-trip verification failed" >&2
+    exit 1
+fi
+
+base_dir="/var/lib/tpm2-keyring"
+user_dir="$base_dir/$target_user"
+install -d -m 700 -o root -g root "$base_dir" "$user_dir"
+install -m 600 -o root -g root "$tmp/secret.pub" "$user_dir/secret.pub"
+install -m 600 -o root -g root "$tmp/secret.priv" "$user_dir/secret.priv"
+
+echo "Sealed login keyring secret to $user_dir (TPM 2.0 verified)."
+echo "Next fingerprint login via greetd will unlock login.keyring automatically."

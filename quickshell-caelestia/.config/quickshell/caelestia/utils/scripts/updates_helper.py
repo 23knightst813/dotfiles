@@ -987,10 +987,15 @@ def check_cli_updates() -> Dict[str, Any]:
             "currentVersion": "",
             "currentRev": "",
             "shortCurrentRev": "",
+            "targetRev": "",
+            "shortTargetRev": "",
             "latestRev": "",
             "shortLatestRev": "",
             "commitsBehind": 0,
+            "gatedCommitsCount": 0,
+            "gatedReason": "",
             "commits": [],
+            "gatedCommits": [],
         }
 
     vres = run_cmd(
@@ -1010,10 +1015,15 @@ def check_cli_updates() -> Dict[str, Any]:
             "currentVersion": ver_str,
             "currentRev": short_sha,
             "shortCurrentRev": short_sha[:7],
+            "targetRev": short_sha,
+            "shortTargetRev": short_sha[:7],
             "latestRev": "",
             "shortLatestRev": "",
             "commitsBehind": 0,
+            "gatedCommitsCount": 0,
+            "gatedReason": "",
             "commits": [],
+            "gatedCommits": [],
         }
 
     latest_rev = resolve_git_rev(CLI_MIRROR_DIR, "refs/heads/main") or ""
@@ -1022,9 +1032,60 @@ def check_cli_updates() -> Dict[str, Any]:
         # Tagged release e.g. 1.1.3 -> v1.1.3
         full_current = resolve_git_rev(CLI_MIRROR_DIR, f"v{ver_str}")
 
-    commits: List[Dict[str, str]] = []
+    compatible_rev = full_current or ""
+    gated_from_rev: Optional[str] = None
+    gated_reason = ""
+
     if full_current and latest_rev and full_current != latest_rev:
-        commits = get_commit_list(CLI_MIRROR_DIR, f"{full_current}..{latest_rev}")
+        rev_list_res = run_cmd(
+            [
+                "git",
+                "-C",
+                str(CLI_MIRROR_DIR),
+                "log",
+                "--reverse",
+                "--format=%H%x1f%s",
+                f"{full_current}..{latest_rev}",
+            ]
+        )
+        if rev_list_res.returncode == 0:
+            for line in rev_list_res.stdout.splitlines():
+                if "\x1f" not in line:
+                    continue
+                sha, _subj = line.split("\x1f", 1)
+                # Tree-only check (no blob fetches on blobless mirror)
+                tree_res = run_cmd(
+                    ["git", "-C", str(CLI_MIRROR_DIR), "ls-tree", "--name-only", sha, "pyproject.toml"]
+                )
+                if tree_res.returncode == 0 and "pyproject.toml" not in tree_res.stdout.splitlines():
+                    gated_from_rev = sha
+                    gated_reason = "Rewritten in C++ (requires caelestia-lib & ftxui 7)"
+                    break
+                compatible_rev = sha
+
+    if gated_from_rev and full_current and compatible_rev != full_current:
+        diff_res = run_cmd(
+            ["git", "-C", str(CLI_MIRROR_DIR), "diff", "--name-only", f"{full_current}..{compatible_rev}"]
+        )
+        if diff_res.returncode == 0:
+            changed = [p.strip() for p in diff_res.stdout.splitlines() if p.strip()]
+            has_pkg_change = any(
+                p in ("pyproject.toml", "setup.py", "setup.cfg") or p.startswith("src/")
+                for p in changed
+            )
+            if not has_pkg_change:
+                compatible_rev = full_current
+
+    compatible_commits = (
+        get_commit_list(CLI_MIRROR_DIR, f"{full_current}..{compatible_rev}")
+        if full_current and compatible_rev and compatible_rev != full_current
+        else []
+    )
+    gated_commits = (
+        get_commit_list(CLI_MIRROR_DIR, f"{gated_from_rev}~1..{latest_rev}")
+        if gated_from_rev
+        else []
+    )
 
     return {
         "ok": True,
@@ -1032,10 +1093,15 @@ def check_cli_updates() -> Dict[str, Any]:
         "currentVersion": ver_str,
         "currentRev": full_current or short_sha,
         "shortCurrentRev": (full_current or short_sha)[:7],
+        "targetRev": compatible_rev,
+        "shortTargetRev": compatible_rev[:7],
         "latestRev": latest_rev,
         "shortLatestRev": latest_rev[:7],
-        "commitsBehind": len(commits),
-        "commits": commits,
+        "commitsBehind": len(compatible_commits),
+        "gatedCommitsCount": len(gated_commits),
+        "gatedReason": gated_reason,
+        "commits": compatible_commits,
+        "gatedCommits": gated_commits,
     }
 
 
@@ -1299,6 +1365,20 @@ def build_unified_changelog(
                 "shortHash": c.get("shortHash", ""),
                 "subject": c.get("subject", ""),
                 "relTime": f"Hyprland 0.57+ · {c.get('relTime', '')}",
+                "sortTs": int(c.get("timestamp", 0)),
+            }
+        )
+
+    for c in cli_info.get("gatedCommits", []):
+        entries.append(
+            {
+                "component": "cli",
+                "componentLabel": "CLI",
+                "status": "gated",
+                "tag": "gated",
+                "shortHash": c.get("shortHash", ""),
+                "subject": c.get("subject", ""),
+                "relTime": f"C++ rewrite · {c.get('relTime', '')}",
                 "sortTs": int(c.get("timestamp", 0)),
             }
         )
@@ -1774,13 +1854,23 @@ def run_update_cli(reporter: UpdateReporter) -> Tuple[bool, str]:
     if not info["ok"]:
         return False, info["error"] or "Failed to check Caelestia CLI"
 
-    if info["commitsBehind"] == 0 and info["currentRev"] and info["currentRev"].startswith(info["shortLatestRev"]):
-        reporter.log(f"Caelestia CLI already up to date ({info['currentVersion']}).")
+    current_rev = info.get("currentRev") or ""
+    target_rev = info.get("targetRev") or info.get("latestRev") or ""
+
+    if info["commitsBehind"] == 0 or (current_rev and target_rev and current_rev == target_rev):
+        if info.get("gatedCommitsCount", 0) > 0:
+            reporter.log(
+                f"Caelestia CLI is at latest Python-compatible commit ({info['currentVersion']}). "
+                f"{info['gatedCommitsCount']} newer commit(s) gated: {info['gatedReason']}."
+            )
+        else:
+            reporter.log(f"Caelestia CLI already up to date ({info['currentVersion']}).")
         return True, ""
 
     if not authorize_sudo(reporter, "cli"):
         return False, "Sudo authorization failed"
 
+    pkg_spec = f"git+{CLI_REPO_URL}@{target_rev}" if target_rev else f"git+{CLI_REPO_URL}"
     reporter.stage("cli", "installing", "Building & upgrading /opt/caelestia-cli wheel…")
     rc = stream_process(
         [
@@ -1791,7 +1881,7 @@ def run_update_cli(reporter: UpdateReporter) -> Tuple[bool, str]:
             "install",
             "--upgrade",
             "--no-cache-dir",
-            f"git+{CLI_REPO_URL}",
+            pkg_spec,
         ],
         reporter.log,
     )
