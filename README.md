@@ -1,4 +1,4 @@
-# Dotfiles (Void Laptop ↔ CachyOS Desktop)
+# Dotfiles 
 
 Managed with **Git + GNU Stow** using a shared base and per-host overrides.
 
@@ -10,7 +10,7 @@ Managed with **Git + GNU Stow** using a shared base and per-host overrides.
 - `hosts/void-laptop/` — Dell XPS 13 9350 / Void-specific `hypr-host.lua` and `.bashrc.local`.
 - `hosts/cachyos-desktop/` — CachyOS desktop `hypr-host.lua` and `.bashrc.local`.
 
-## Setup on CachyOS Desktop
+## Setup on a CachyOS Desktop
 ```bash
 git clone https://github.com/23knightst813/dotfiles ~/dotfiles
 cd ~/dotfiles
