@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import Caelestia.Config
 import Caelestia.I18n
+import Caelestia.Scheme
 import qs.components
 import qs.services
 import qs.modules.nexus.common
@@ -35,7 +36,7 @@ ColumnLayout {
         first: true
         last: !root.effectiveExpanded
         implicitHeight: headerLayout.implicitHeight + Tokens.padding.large * 2
-        color: root.effectiveExpanded ? Colours.layer(Colours.palette.m3surfaceContainerHigh, 2) : Colours.tPalette.m3surfaceContainer
+        color: root.effectiveExpanded ? Colours.layer(Colours.palette.surfaceContainerHigh, 2) : Colours.tPalette.surfaceContainer
 
         StateLayer {
             topLeftRadius: headerCard.topLeftRadius
@@ -62,7 +63,7 @@ ColumnLayout {
                 implicitWidth: implicitHeight
                 implicitHeight: secIcon.implicitHeight + Tokens.padding.small * 2
                 radius: Tokens.rounding.full
-                color: root.effectiveExpanded ? Colours.palette.m3primaryContainer : Colours.palette.m3secondaryContainer
+                color: root.effectiveExpanded ? Colours.palette.primaryContainer : Colours.palette.secondaryContainer
 
                 MaterialIcon {
                     id: secIcon
@@ -70,7 +71,7 @@ ColumnLayout {
                     anchors.centerIn: parent
                     text: root.icon
                     fill: root.effectiveExpanded ? 1 : 0
-                    color: root.effectiveExpanded ? Colours.palette.m3onPrimaryContainer : Colours.palette.m3onSecondaryContainer
+                    color: root.effectiveExpanded ? Colours.palette.onPrimaryContainer : Colours.palette.onSecondaryContainer
                     fontStyle: Tokens.font.icon.medium
                 }
             }
@@ -92,7 +93,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     visible: root.description.length > 0
                     text: root.description
-                    color: Colours.palette.m3onSurfaceVariant
+                    color: Colours.palette.onSurfaceVariant
                     font: Tokens.font.label.small
                     elide: Text.ElideRight
                 }
@@ -104,7 +105,7 @@ ColumnLayout {
                 implicitWidth: conflictRow.implicitWidth + Tokens.padding.medium * 2
                 implicitHeight: conflictRow.implicitHeight + Tokens.padding.extraSmall * 2
                 radius: Tokens.rounding.full
-                color: Colours.palette.m3errorContainer
+                color: Colours.palette.errorContainer
 
                 RowLayout {
                     id: conflictRow
@@ -115,13 +116,13 @@ ColumnLayout {
                     MaterialIcon {
                         text: "warning"
                         fill: 1
-                        color: Colours.palette.m3onErrorContainer
+                        color: Colours.palette.onErrorContainer
                         fontStyle: Tokens.font.icon.small
                     }
 
                     StyledText {
                         text: root.conflictCount.toString()
-                        color: Colours.palette.m3onErrorContainer
+                        color: Colours.palette.onErrorContainer
                         font: Tokens.font.label.small
                     }
                 }
@@ -133,14 +134,14 @@ ColumnLayout {
                 implicitWidth: modText.implicitWidth + Tokens.padding.medium * 2
                 implicitHeight: modText.implicitHeight + Tokens.padding.extraSmall * 2
                 radius: Tokens.rounding.full
-                color: Colours.palette.m3tertiaryContainer
+                color: Colours.palette.tertiaryContainer
 
                 StyledText {
                     id: modText
 
                     anchors.centerIn: parent
                     text: Tr.tr("%1 custom").arg(root.modifiedCount)
-                    color: Colours.palette.m3onTertiaryContainer
+                    color: Colours.palette.onTertiaryContainer
                     font: Tokens.font.label.small
                 }
             }
@@ -150,21 +151,21 @@ ColumnLayout {
                 implicitWidth: countText.implicitWidth + Tokens.padding.medium * 2
                 implicitHeight: countText.implicitHeight + Tokens.padding.extraSmall * 2
                 radius: Tokens.rounding.full
-                color: Colours.palette.m3surfaceContainerHighest
+                color: Colours.palette.surfaceContainerHighest
 
                 StyledText {
                     id: countText
 
                     anchors.centerIn: parent
                     text: root.itemCount.toString()
-                    color: Colours.palette.m3onSurfaceVariant
+                    color: Colours.palette.onSurfaceVariant
                     font: Tokens.font.label.small
                 }
             }
 
             MaterialIcon {
                 text: "expand_more"
-                color: Colours.palette.m3onSurfaceVariant
+                color: Colours.palette.onSurfaceVariant
                 fontStyle: Tokens.font.icon.medium
                 rotation: root.effectiveExpanded ? 180 : 0
 

@@ -1,0 +1,15 @@
+{
+  "apps": {
+    "browser": [
+      "flatpak",
+      "run",
+      "com.microsoft.Edge",
+      "--ozone-platform-hint=auto",
+      "--enable-features=WaylandWindowDecorations",
+      "--password-store=gnome-libsecret"
+    ]
+  },
+  "theme": {
+    "postHook": "python3 \"$HOME/.config/caelestia/sync-app-themes.py\""
+  }
+}

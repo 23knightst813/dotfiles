@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Widgets
 import Caelestia.Config
+import Caelestia.Scheme
 import qs.components
 import qs.services
 import qs.modules.launcher.services
@@ -39,7 +40,7 @@ Item {
             implicitHeight: parent.height * 0.8
             implicitWidth: Math.round(implicitHeight * 1.6)
             radius: Tokens.rounding.small
-            color: Colours.palette.m3surfaceContainerHigh
+            color: Colours.palette.surfaceContainerHigh
 
             Image {
                 id: artwork
@@ -64,7 +65,7 @@ Item {
             MaterialIcon {
                 anchors.centerIn: parent
                 text: "sports_esports"
-                color: Colours.palette.m3onSurfaceVariant
+                color: Colours.palette.onSurfaceVariant
                 fontStyle: Tokens.font.icon.large
                 visible: !artwork.visible && root.iconSource.length === 0
             }
@@ -89,7 +90,7 @@ Item {
             StyledText {
                 text: root.modelData?.source ?? ""
                 font: Tokens.font.body.small
-                color: Colours.palette.m3outline
+                color: Colours.palette.outline
                 elide: Text.ElideRight
                 anchors.left: parent.left
                 anchors.right: parent.right
@@ -102,7 +103,7 @@ Item {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             text: "play_arrow"
-            color: Colours.palette.m3onSurfaceVariant
+            color: Colours.palette.onSurfaceVariant
             fontStyle: Tokens.font.icon.large
             opacity: stateLayer.containsMouse ? 1 : 0.45
 

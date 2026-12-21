@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import Quickshell
 import Caelestia.Config
 import Caelestia.I18n
+import Caelestia.Scheme
 import qs.components
 import qs.components.controls
 import qs.services
@@ -23,7 +24,7 @@ StyledRect {
     implicitHeight: nonAnimHeight
 
     radius: Tokens.rounding.large
-    color: Colours.tPalette.m3surfaceContainer
+    color: Colours.tPalette.surfaceContainer
     clip: true
 
     onExpandedChanged: {
@@ -63,7 +64,7 @@ StyledRect {
                 implicitHeight: icon.implicitHeight + Tokens.padding.large
 
                 radius: Tokens.rounding.full
-                color: WirelessDisplay.connected ? Colours.palette.m3secondary : Colours.palette.m3secondaryContainer
+                color: WirelessDisplay.connected ? Colours.palette.secondary : Colours.palette.secondaryContainer
 
                 MaterialIcon {
                     id: icon
@@ -71,7 +72,7 @@ StyledRect {
                     anchors.centerIn: parent
                     animate: true
                     text: WirelessDisplay.connected ? "cast_connected" : "cast"
-                    color: WirelessDisplay.connected ? Colours.palette.m3onSecondary : Colours.palette.m3onSecondaryContainer
+                    color: WirelessDisplay.connected ? Colours.palette.onSecondary : Colours.palette.onSecondaryContainer
                     fontStyle: Tokens.font.icon.large
                 }
             }
@@ -100,7 +101,7 @@ StyledRect {
                             return Tr.tr("Scanning for displays...");
                         return Tr.tr("Ready to cast");
                     }
-                    color: Colours.palette.m3onSurfaceVariant
+                    color: Colours.palette.onSurfaceVariant
                     font: Tokens.font.body.small
                     elide: Text.ElideRight
                     animate: true
@@ -112,7 +113,7 @@ StyledRect {
                 implicitHeight: actionIcon.implicitHeight + Tokens.padding.small * 2
 
                 radius: Tokens.rounding.full
-                color: WirelessDisplay.connected ? Colours.palette.m3primary : Colours.layer(Colours.palette.m3surfaceContainerHighest, 2)
+                color: WirelessDisplay.connected ? Colours.palette.primary : Colours.layer(Colours.palette.surfaceContainerHighest, 2)
 
                 CircularIndicator {
                     anchors.fill: parent
@@ -120,7 +121,7 @@ StyledRect {
                 }
 
                 StateLayer {
-                    color: WirelessDisplay.connected ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
+                    color: WirelessDisplay.connected ? Colours.palette.onPrimary : Colours.palette.onSurface
                     disabled: WirelessDisplay.connecting
                     onClicked: {
                         if (WirelessDisplay.connected)
@@ -136,7 +137,7 @@ StyledRect {
                     anchors.centerIn: parent
                     animate: true
                     text: WirelessDisplay.connected ? "link_off" : (root.expanded ? "expand_less" : "expand_more")
-                    color: WirelessDisplay.connected ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
+                    color: WirelessDisplay.connected ? Colours.palette.onPrimary : Colours.palette.onSurface
                     opacity: WirelessDisplay.connecting ? 0 : 1
 
                     Behavior on opacity {
@@ -185,7 +186,7 @@ StyledRect {
                         return Tr.tr("Searching for Miracast displays...");
                     return Tr.trN("%n display available", "%n displays available", WirelessDisplay.sinks.length);
                 }
-                color: Colours.palette.m3onSurfaceVariant
+                color: Colours.palette.onSurfaceVariant
                 font: Tokens.font.body.small
             }
 
@@ -197,13 +198,13 @@ StyledRect {
 
                 MaterialIcon {
                     text: "tv_off"
-                    color: Colours.palette.m3onSurfaceVariant
+                    color: Colours.palette.onSurfaceVariant
                 }
 
                 StyledText {
                     Layout.fillWidth: true
                     text: Tr.tr("No wireless displays found")
-                    color: Colours.palette.m3onSurfaceVariant
+                    color: Colours.palette.onSurfaceVariant
                     font: Tokens.font.body.small
                     elide: Text.ElideRight
                 }
@@ -214,7 +215,7 @@ StyledRect {
                 Layout.preferredHeight: visible ? implicitHeight : 0
                 Layout.fillWidth: true
                 text: WirelessDisplay.errorMessage.length > 0 ? WirelessDisplay.errorMessage : WirelessDisplay.doctorWarning
-                color: WirelessDisplay.errorMessage.length > 0 ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
+                color: WirelessDisplay.errorMessage.length > 0 ? Colours.palette.error : Colours.palette.onSurfaceVariant
                 font: Tokens.font.body.small
                 wrapMode: Text.WordWrap
             }
@@ -243,7 +244,7 @@ StyledRect {
 
                     MaterialIcon {
                         text: sinkItem.isConnected ? "cast_connected" : "tv"
-                        color: sinkItem.isConnected ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
+                        color: sinkItem.isConnected ? Colours.palette.primary : Colours.palette.onSurfaceVariant
                     }
 
                     StyledText {
@@ -253,7 +254,7 @@ StyledRect {
                         text: sinkItem.modelData.name
                         elide: Text.ElideRight
                         font: Tokens.font.body.builders.medium.weight(sinkItem.isConnected ? Font.Medium : Font.Normal).build()
-                        color: sinkItem.isConnected ? Colours.palette.m3primary : Colours.palette.m3onSurface
+                        color: sinkItem.isConnected ? Colours.palette.primary : Colours.palette.onSurface
                     }
 
                     StyledRect {
@@ -261,7 +262,7 @@ StyledRect {
                         implicitHeight: connectIcon.implicitHeight + Tokens.padding.extraSmall
 
                         radius: Tokens.rounding.full
-                        color: Qt.alpha(Colours.palette.m3primary, sinkItem.isConnected ? 1 : 0)
+                        color: Qt.alpha(Colours.palette.primary, sinkItem.isConnected ? 1 : 0)
 
                         CircularIndicator {
                             anchors.fill: parent
@@ -269,7 +270,7 @@ StyledRect {
                         }
 
                         StateLayer {
-                            color: sinkItem.isConnected ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
+                            color: sinkItem.isConnected ? Colours.palette.onPrimary : Colours.palette.onSurface
                             disabled: sinkItem.loading || !WirelessDisplay.available || (WirelessDisplay.connecting && !sinkItem.isConnecting)
 
                             onClicked: {
@@ -286,7 +287,7 @@ StyledRect {
                             anchors.centerIn: parent
                             animate: true
                             text: sinkItem.isConnected ? "link_off" : "link"
-                            color: sinkItem.isConnected ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
+                            color: sinkItem.isConnected ? Colours.palette.onPrimary : Colours.palette.onSurface
                             opacity: sinkItem.loading ? 0 : 1
 
                             Behavior on opacity {
@@ -305,10 +306,10 @@ StyledRect {
                 implicitHeight: rescanBtn.implicitHeight + Tokens.padding.small
 
                 radius: Tokens.rounding.full
-                color: Colours.palette.m3primaryContainer
+                color: Colours.palette.primaryContainer
 
                 StateLayer {
-                    color: Colours.palette.m3onPrimaryContainer
+                    color: Colours.palette.onPrimaryContainer
                     disabled: WirelessDisplay.scanning || !WirelessDisplay.available
                     onClicked: WirelessDisplay.discover()
                 }
@@ -326,13 +327,13 @@ StyledRect {
                         Layout.topMargin: Math.round(fontInfo.pointSize * 0.0575)
                         animate: true
                         text: "cast"
-                        color: Colours.palette.m3onPrimaryContainer
+                        color: Colours.palette.onPrimaryContainer
                     }
 
                     StyledText {
                         Layout.topMargin: -Math.round(scanIcon.fontInfo.pointSize * 0.0575)
                         text: Tr.tr("Rescan displays")
-                        color: Colours.palette.m3onPrimaryContainer
+                        color: Colours.palette.onPrimaryContainer
                     }
 
                     Behavior on opacity {

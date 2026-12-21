@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import Caelestia.Config
 import Caelestia.I18n
 import Caelestia.Models
+import Caelestia.Scheme
 import qs.components
 import qs.components.controls
 import qs.services
@@ -72,7 +73,7 @@ PageBase {
         ColourFilterRow {
             id: colourFilter
 
-            visible: Wallpapers.list.length > 0
+            visible: Wallpapers.model.entries.length > 0
         }
 
         GridLayout {
@@ -89,11 +90,11 @@ PageBase {
                 model: {
                     const category = root.nState.selectedWallpaperCategory;
                     let walls;
-                    if (root.isSearching && Wallpapers.list.length > 0) {
-                        void Wallpapers.colourIndex;
-                        walls = Wallpapers.searchWithColour(root.searchQuery, root.selectedColour, category);
+                    if (root.isSearching && Wallpapers.model.entries.length > 0) {
+                        void WallpaperColours.colourIndex;
+                        walls = WallpaperColours.searchWithColour(root.searchQuery, root.selectedColour, category);
                     } else {
-                        walls = Wallpapers.list.filter(w => Wallpapers.getCategoryFor(w) === category).sort((a, b) => a.name.localeCompare(b.name));
+                        walls = Wallpapers.model.entries.filter(w => Wallpapers.categoryFor(w) === category).sort((a, b) => a.name.localeCompare(b.name));
                     }
                     if (walls.length > 0) {
                         while (walls.length < Config.nexus.wallpapersPerRow)
@@ -128,7 +129,7 @@ PageBase {
             visible: active
 
             sourceComponent: StyledRect {
-                color: Colours.tPalette.m3surfaceContainer
+                color: Colours.tPalette.surfaceContainer
                 radius: Tokens.rounding.extraLarge
                 implicitHeight: noWallsLayout.implicitHeight + Tokens.padding.extraExtraLarge * 2
 
@@ -141,14 +142,14 @@ PageBase {
                     MaterialIcon {
                         Layout.alignment: Qt.AlignHCenter
                         text: root.isSearching ? "search_off" : "hide_image"
-                        color: Colours.palette.m3outline
+                        color: Colours.palette.outline
                         fontStyle: Tokens.font.icon.extraLarge
                     }
 
                     StyledText {
                         Layout.alignment: Qt.AlignHCenter
                         text: root.isSearching ? Tr.tr("No matching wallpapers found") : Tr.tr("No local wallpapers found")
-                        color: Colours.palette.m3outline
+                        color: Colours.palette.outline
                         font: Tokens.font.title.small
                     }
                 }

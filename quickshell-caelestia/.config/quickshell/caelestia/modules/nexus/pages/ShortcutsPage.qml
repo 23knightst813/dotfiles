@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import Quickshell
 import Caelestia.Config
 import Caelestia.I18n
+import Caelestia.Scheme
 import qs.components
 import qs.components.controls
 import qs.services
@@ -14,7 +15,7 @@ PageBase {
     id: root
 
     property string searchQuery: ""
-    property string activeFilter: "all" // "all", "hypr", "custom", "keyd", "modified", "conflicts"
+    property string activeFilter: "all" // "all", "hypr", "universal", "custom", "keyd", "modified", "conflicts"
     property var collapsedMap: ({
         "workspaces": true,
         "windows": true,
@@ -23,6 +24,7 @@ PageBase {
         "shell": true,
         "utilities": true,
         "media": true,
+        "universal": true,
         "custom": true,
         "keyd": true
     })
@@ -35,6 +37,7 @@ PageBase {
     readonly property list<var> filterChips: [
         { id: "all", label: Tr.tr("All"), icon: "apps" },
         { id: "hypr", label: Tr.tr("Hyprland"), icon: "grid_view" },
+        { id: "universal", label: Tr.tr("Universal & Apps"), icon: "extension" },
         { id: "custom", label: Tr.tr("Custom & Host"), icon: "tune" },
         { id: "keyd", label: Tr.tr("Keyd"), icon: "keyboard_command_key" },
         { id: "modified", label: Tr.tr("Modified"), icon: "edit_note" },
@@ -66,7 +69,9 @@ PageBase {
     }
 
     function matchesItem(item: var, secId: string): bool {
-        if (activeFilter === "hypr" && (secId === "keyd" || secId === "custom"))
+        if (activeFilter === "hypr" && (secId === "keyd" || secId === "custom" || secId === "universal"))
+            return false;
+        if (activeFilter === "universal" && secId !== "universal")
             return false;
         if (activeFilter === "custom" && secId !== "custom" && item.source !== "hypr-user" && item.source !== "hypr-host")
             return false;
@@ -85,6 +90,10 @@ PageBase {
             item.title || "",
             item.description || "",
             item.varName || "",
+            item.pluginName || "",
+            item.optionKey || "",
+            item.globalId || "",
+            item.appName || "",
             item.source || "",
             item.sourceFile || "",
             item.physicalHint || "",
@@ -222,7 +231,7 @@ PageBase {
                         Layout.preferredWidth: 0
                         placeholderText: Tr.tr("Search actions, keys (e.g. SUPER + Q, F23), variables…")
                         font: Tokens.font.body.medium
-                        bg.color: Colours.tPalette.m3surfaceContainerLowest
+                        bg.color: Colours.tPalette.surfaceContainerLowest
                         onTextChanged: root.searchQuery = text
                     }
 
@@ -279,7 +288,7 @@ PageBase {
                     Layout.fillWidth: true
                     implicitHeight: legendRow.implicitHeight + Tokens.padding.small * 2
                     radius: Tokens.rounding.medium
-                    color: Colours.tPalette.m3surfaceContainerHighest
+                    color: Colours.tPalette.surfaceContainerHighest
 
                     RowLayout {
                         id: legendRow
@@ -293,7 +302,7 @@ PageBase {
 
                         MaterialIcon {
                             text: "info"
-                            color: Colours.palette.m3primary
+                            color: Colours.palette.primary
                             fontStyle: Tokens.font.icon.small
                         }
 
@@ -302,14 +311,14 @@ PageBase {
                             Layout.minimumWidth: 0
                             Layout.preferredWidth: 0
                             wrapMode: Text.WordWrap
-                            text: Tr.tr("keyd layout:  Left Ctrl = SUPER (Cmd)  •  Left Win = CTRL  •  Left Alt = ALT (Opt)")
-                            color: Colours.palette.m3onSurfaceVariant
+                            text: Tr.tr("keyd layout:  Left Ctrl = SUPER (Cmd)  •  Left Win = CTRL (tap: Launcher)  •  Left Alt = ALT (Opt)")
+                            color: Colours.palette.onSurfaceVariant
                             font: Tokens.font.label.small
                         }
 
                         StyledText {
                             text: Tr.tr("%1 shortcuts").arg(Keybinds.totalShortcuts)
-                            color: Colours.palette.m3primary
+                            color: Colours.palette.primary
                             font: Tokens.font.label.small
                         }
                     }
@@ -324,7 +333,7 @@ PageBase {
             visible: !Keybinds.keydInSync
             first: false
             last: true
-            color: Colours.palette.m3tertiaryContainer
+            color: Colours.palette.tertiaryContainer
             implicitHeight: syncBannerRow.implicitHeight + Tokens.padding.medium * 2
 
             RowLayout {
@@ -339,7 +348,7 @@ PageBase {
 
                 MaterialIcon {
                     text: "sync_problem"
-                    color: Colours.palette.m3onTertiaryContainer
+                    color: Colours.palette.onTertiaryContainer
                     fontStyle: Tokens.font.icon.medium
                 }
 
@@ -352,7 +361,7 @@ PageBase {
                     StyledText {
                         Layout.fillWidth: true
                         text: Tr.tr("Keyd system configuration has pending changes")
-                        color: Colours.palette.m3onTertiaryContainer
+                        color: Colours.palette.onTertiaryContainer
                         font: Tokens.font.body.small
                         elide: Text.ElideRight
                     }
@@ -360,7 +369,7 @@ PageBase {
                     StyledText {
                         Layout.fillWidth: true
                         text: Tr.tr("~/dotfiles/system/keyd/default.conf differs from /etc/keyd/default.conf")
-                        color: Colours.palette.m3onTertiaryContainer
+                        color: Colours.palette.onTertiaryContainer
                         font: Tokens.font.label.small
                         elide: Text.ElideRight
                     }
@@ -551,6 +560,16 @@ PageBase {
             } else if (itemData.kind === "builtin") {
                 const cleaned = editBinds.map(s => s.trim()).filter(Boolean);
                 Keybinds.setBuiltinBind(itemData.builtinId, cleaned);
+            } else if (itemData.kind === "plugin_opt") {
+                const cleaned = editBinds.map(s => s.trim()).filter(Boolean);
+                if (cleaned.length === 0)
+                    return;
+                Keybinds.setPluginOption(itemData.pluginName, itemData.optionKey, cleaned);
+            } else if (itemData.kind === "app_global") {
+                const keyCombo = (editBinds[0] || "").trim();
+                if (!keyCombo)
+                    return;
+                Keybinds.addCustomBind("hypr-user", keyCombo, "global", itemData.globalId, itemData.title, "");
             } else if (itemData.kind === "custom") {
                 const keyCombo = (editBinds[0] || "").trim();
                 if (!keyCombo)
@@ -575,7 +594,7 @@ PageBase {
         Layout.fillWidth: true
         first: false
         last: isLastInSection
-        color: isEditing ? Colours.layer(Colours.palette.m3surfaceContainerHigh, 1) : Colours.tPalette.m3surfaceContainer
+        color: isEditing ? Colours.layer(Colours.palette.surfaceContainerHigh, 1) : Colours.tPalette.surfaceContainer
         implicitHeight: cardColumn.implicitHeight + Tokens.padding.medium * 2
 
         ColumnLayout {
@@ -620,11 +639,13 @@ PageBase {
                             radius: Tokens.rounding.small
                             color: {
                                 const s = card.itemData.source;
+                                if (s === "portal")
+                                    return Colours.palette.primaryContainer;
                                 if (s === "hypr-host")
-                                    return Colours.palette.m3tertiaryContainer;
+                                    return Colours.palette.tertiaryContainer;
                                 if (s === "hypr-user" || card.itemData.isModified)
-                                    return Colours.palette.m3secondaryContainer;
-                                return Colours.palette.m3surfaceContainerHighest;
+                                    return Colours.palette.secondaryContainer;
+                                return Colours.palette.surfaceContainerHighest;
                             }
 
                             StyledText {
@@ -635,11 +656,13 @@ PageBase {
                                 font: Tokens.font.label.small
                                 color: {
                                     const s = card.itemData.source;
+                                    if (s === "portal")
+                                        return Colours.palette.onPrimaryContainer;
                                     if (s === "hypr-host")
-                                        return Colours.palette.m3onTertiaryContainer;
+                                        return Colours.palette.onTertiaryContainer;
                                     if (s === "hypr-user" || card.itemData.isModified)
-                                        return Colours.palette.m3onSecondaryContainer;
-                                    return Colours.palette.m3onSurfaceVariant;
+                                        return Colours.palette.onSecondaryContainer;
+                                    return Colours.palette.onSurfaceVariant;
                                 }
                             }
                         }
@@ -648,7 +671,7 @@ PageBase {
                     StyledText {
                         Layout.fillWidth: true
                         text: card.itemData.varName ? `${card.itemData.varName}  •  ${card.itemData.description}` : card.itemData.description
-                        color: Colours.palette.m3outline
+                        color: Colours.palette.outline
                         font: Tokens.font.label.small
                         elide: Text.ElideRight
                     }
@@ -657,7 +680,7 @@ PageBase {
                         Layout.fillWidth: true
                         visible: !!card.itemData.physicalHint && card.itemData.kind !== "keyd"
                         text: Tr.tr("Physical keys: %1").arg(card.itemData.physicalHint || "")
-                        color: Colours.palette.m3primary
+                        color: Colours.palette.primary
                         font: Tokens.font.label.small
                         elide: Text.ElideRight
                     }
@@ -675,7 +698,7 @@ PageBase {
                             MaterialIcon {
                                 text: "warning"
                                 fill: 1
-                                color: Colours.palette.m3error
+                                color: Colours.palette.error
                                 fontStyle: Tokens.font.icon.small
                             }
 
@@ -684,7 +707,7 @@ PageBase {
                                 Layout.minimumWidth: 0
                                 Layout.preferredWidth: 0
                                 text: modelData
-                                color: Colours.palette.m3error
+                                color: Colours.palette.error
                                 font: Tokens.font.label.small
                                 elide: Text.ElideRight
                             }
@@ -707,7 +730,7 @@ PageBase {
                             implicitWidth: keyChipRow.implicitWidth + Tokens.padding.medium * 2
                             implicitHeight: keyChipRow.implicitHeight + Tokens.padding.extraSmall * 2
                             radius: Tokens.rounding.small
-                            color: card.hasConflicts ? Colours.palette.m3errorContainer : Colours.palette.m3secondaryContainer
+                            color: card.hasConflicts ? Colours.palette.errorContainer : Colours.palette.secondaryContainer
 
                             StateLayer {
                                 radius: parent.radius
@@ -727,14 +750,14 @@ PageBase {
 
                                 StyledText {
                                     text: card.itemData.isModOnly ? `${modelData} + 1…0` : modelData
-                                    color: card.hasConflicts ? Colours.palette.m3onErrorContainer : Colours.palette.m3onSecondaryContainer
+                                    color: card.hasConflicts ? Colours.palette.onErrorContainer : Colours.palette.onSecondaryContainer
                                     font: Tokens.font.label.medium
                                 }
 
                                 StyledText {
                                     visible: card.itemData.kind === "keyd" && !!card.itemData.targetBadge
                                     text: `→ ${card.itemData.targetBadge || ""}`
-                                    color: Colours.palette.m3primary
+                                    color: Colours.palette.primary
                                     font: Tokens.font.label.medium
                                 }
                             }
@@ -764,7 +787,7 @@ PageBase {
                         type: IconButton.Text
                         isRound: true
                         icon: "restart_alt"
-                        inactiveOnColour: Colours.palette.m3tertiary
+                        inactiveOnColour: Colours.palette.tertiary
                         disabled: Keybinds.busy
                         onClicked: {
                             if (card.itemData.kind === "var")
@@ -779,7 +802,7 @@ PageBase {
                         type: IconButton.Text
                         isRound: true
                         icon: "delete"
-                        inactiveOnColour: Colours.palette.m3error
+                        inactiveOnColour: Colours.palette.error
                         disabled: Keybinds.busy
                         onClicked: {
                             if (card.itemData.kind === "custom")
@@ -800,7 +823,7 @@ PageBase {
                 sourceComponent: StyledRect {
                     implicitHeight: editorCol.implicitHeight + Tokens.padding.large * 2
                     radius: Tokens.rounding.medium
-                    color: Colours.tPalette.m3surfaceContainerLowest
+                    color: Colours.tPalette.surfaceContainerLowest
 
                     // Key capture item when "Record key" is active
                     Item {
@@ -877,7 +900,7 @@ PageBase {
                                 }
 
                                 IconTextButton {
-                                    visible: card.itemData.kind === "var" && !card.itemData.isModOnly
+                                    visible: (card.itemData.kind === "var" || card.itemData.kind === "plugin_opt") && !card.itemData.isModOnly
                                     type: TextButton.Tonal
                                     isRound: true
                                     horizontalPadding: Tokens.padding.medium
@@ -896,7 +919,7 @@ PageBase {
                                     type: IconButton.Text
                                     isRound: true
                                     icon: "remove_circle"
-                                    inactiveOnColour: Colours.palette.m3error
+                                    inactiveOnColour: Colours.palette.error
                                     onClicked: {
                                         const next = [...card.editBinds];
                                         next.splice(card.activeBindSlot, 1);
@@ -956,7 +979,7 @@ PageBase {
 
                                 StyledText {
                                     text: card.itemData.isModOnly ? Tr.tr("Modifier prefix:") : Tr.tr("Key combination:")
-                                    color: Colours.palette.m3onSurfaceVariant
+                                    color: Colours.palette.onSurfaceVariant
                                     font: Tokens.font.label.medium
                                 }
 
@@ -979,7 +1002,7 @@ PageBase {
                                 visible: Keybinds.isShadowedByKeydMeta(card.currentSlotBind())
                                 implicitHeight: metaWarnRow.implicitHeight + Tokens.padding.small * 2
                                 radius: Tokens.rounding.small
-                                color: Colours.palette.m3errorContainer
+                                color: Colours.palette.errorContainer
 
                                 RowLayout {
                                     id: metaWarnRow
@@ -993,7 +1016,7 @@ PageBase {
                                     MaterialIcon {
                                         text: "warning"
                                         fill: 1
-                                        color: Colours.palette.m3onErrorContainer
+                                        color: Colours.palette.onErrorContainer
                                         fontStyle: Tokens.font.icon.small
                                     }
 
@@ -1003,10 +1026,20 @@ PageBase {
                                         Layout.preferredWidth: 0
                                         wrapMode: Text.WordWrap
                                         text: Tr.tr("Heads up: '%1' is intercepted by your keyd [meta] layer (Left Ctrl + letter sends Ctrl+letter to apps). Add ALT/SHIFT/CTRL, or remove this letter from Keyd [meta] below.").arg(card.currentSlotBind())
-                                        color: Colours.palette.m3onErrorContainer
+                                        color: Colours.palette.onErrorContainer
                                         font: Tokens.font.label.small
                                     }
                                 }
+                            }
+
+                            // Helper note for live Wayland app global shortcuts
+                            StyledText {
+                                Layout.fillWidth: true
+                                visible: card.itemData.kind === "app_global"
+                                wrapMode: Text.WordWrap
+                                text: Tr.tr("Saving creates a universal Hyprland hl.bind(..., hl.dsp.global(\"%1\")) rule in hypr-user.lua.").arg(card.itemData.globalId || "")
+                                color: Colours.palette.onSurfaceVariant
+                                font: Tokens.font.label.small
                             }
 
                             // Extra fields for Custom & Host binds (comment + action type + target)
@@ -1047,7 +1080,7 @@ PageBase {
 
                                     StyledText {
                                         text: card.editActionType === "exec" ? Tr.tr("Command:") : Tr.tr("Target:")
-                                        color: Colours.palette.m3onSurfaceVariant
+                                        color: Colours.palette.onSurfaceVariant
                                         font: Tokens.font.label.medium
                                     }
 
@@ -1068,7 +1101,7 @@ PageBase {
 
                                     StyledText {
                                         text: Tr.tr("Description:")
-                                        color: Colours.palette.m3onSurfaceVariant
+                                        color: Colours.palette.onSurfaceVariant
                                         font: Tokens.font.label.medium
                                     }
 
@@ -1094,7 +1127,7 @@ PageBase {
                             StyledText {
                                 Layout.fillWidth: true
                                 text: Tr.tr("Section [%1] — %2").arg(card.itemData.keydSection || "").arg(card.itemData.keydSectionTitle || "")
-                                color: Colours.palette.m3primary
+                                color: Colours.palette.primary
                                 font: Tokens.font.label.medium
                                 elide: Text.ElideRight
                             }
@@ -1105,7 +1138,7 @@ PageBase {
 
                                 StyledText {
                                     text: Tr.tr("Key (LHS):")
-                                    color: Colours.palette.m3onSurfaceVariant
+                                    color: Colours.palette.onSurfaceVariant
                                     font: Tokens.font.label.medium
                                 }
 
@@ -1126,7 +1159,7 @@ PageBase {
 
                                 StyledText {
                                     text: Tr.tr("Output (RHS):")
-                                    color: Colours.palette.m3onSurfaceVariant
+                                    color: Colours.palette.onSurfaceVariant
                                     font: Tokens.font.label.medium
                                 }
 
@@ -1153,7 +1186,7 @@ PageBase {
                                 Layout.preferredWidth: 0
                                 visible: card.itemData.defaultBinds && card.itemData.defaultBinds.length > 0 && card.itemData.kind !== "keyd"
                                 text: Tr.tr("Default: %1").arg((card.itemData.defaultBinds || []).join(", "))
-                                color: Colours.palette.m3outline
+                                color: Colours.palette.outline
                                 font: Tokens.font.label.small
                                 elide: Text.ElideRight
                             }
@@ -1200,7 +1233,7 @@ PageBase {
         Layout.fillWidth: true
         first: false
         last: true
-        color: root.addingCustom ? Colours.layer(Colours.palette.m3surfaceContainerHigh, 1) : Colours.tPalette.m3surfaceContainer
+        color: root.addingCustom ? Colours.layer(Colours.palette.surfaceContainerHigh, 1) : Colours.tPalette.surfaceContainer
         implicitHeight: addCustomCol.implicitHeight + Tokens.padding.medium * 2
 
         ColumnLayout {
@@ -1220,7 +1253,7 @@ PageBase {
 
                 MaterialIcon {
                     text: root.addingCustom ? "remove_circle" : "add_circle"
-                    color: Colours.palette.m3primary
+                    color: Colours.palette.primary
                     fontStyle: Tokens.font.icon.medium
                 }
 
@@ -1240,7 +1273,7 @@ PageBase {
                     StyledText {
                         Layout.fillWidth: true
                         text: Tr.tr("Create a new hl.bind(...) rule in hypr-user.lua (shared) or hypr-host.lua (this machine)")
-                        color: Colours.palette.m3outline
+                        color: Colours.palette.outline
                         font: Tokens.font.label.small
                         elide: Text.ElideRight
                     }
@@ -1263,7 +1296,7 @@ PageBase {
                 sourceComponent: StyledRect {
                     implicitHeight: newFormCol.implicitHeight + Tokens.padding.large * 2
                     radius: Tokens.rounding.medium
-                    color: Colours.tPalette.m3surfaceContainerLowest
+                    color: Colours.tPalette.surfaceContainerLowest
 
                     Item {
                         id: newKeyCapture
@@ -1324,7 +1357,7 @@ PageBase {
 
                             StyledText {
                                 text: Tr.tr("Key combination:")
-                                color: Colours.palette.m3onSurfaceVariant
+                                color: Colours.palette.onSurfaceVariant
                                 font: Tokens.font.label.medium
                             }
 
@@ -1383,7 +1416,7 @@ PageBase {
 
                             StyledText {
                                 text: addCard.newActionType === "exec" ? Tr.tr("Command:") : Tr.tr("Target:")
-                                color: Colours.palette.m3onSurfaceVariant
+                                color: Colours.palette.onSurfaceVariant
                                 font: Tokens.font.label.medium
                             }
 
@@ -1404,7 +1437,7 @@ PageBase {
 
                             StyledText {
                                 text: Tr.tr("Description:")
-                                color: Colours.palette.m3onSurfaceVariant
+                                color: Colours.palette.onSurfaceVariant
                                 font: Tokens.font.label.medium
                             }
 
@@ -1466,7 +1499,7 @@ PageBase {
         Layout.fillWidth: true
         first: false
         last: true
-        color: root.addingKeyd ? Colours.layer(Colours.palette.m3surfaceContainerHigh, 1) : Colours.tPalette.m3surfaceContainer
+        color: root.addingKeyd ? Colours.layer(Colours.palette.surfaceContainerHigh, 1) : Colours.tPalette.surfaceContainer
         implicitHeight: addKeydCol.implicitHeight + Tokens.padding.medium * 2
 
         ColumnLayout {
@@ -1486,7 +1519,7 @@ PageBase {
 
                 MaterialIcon {
                     text: "add_circle"
-                    color: Colours.palette.m3primary
+                    color: Colours.palette.primary
                     fontStyle: Tokens.font.icon.medium
                 }
 
@@ -1506,7 +1539,7 @@ PageBase {
                     StyledText {
                         Layout.fillWidth: true
                         text: Tr.tr("Add a key translation to ~/dotfiles/system/keyd/default.conf")
-                        color: Colours.palette.m3outline
+                        color: Colours.palette.outline
                         font: Tokens.font.label.small
                         elide: Text.ElideRight
                     }
@@ -1529,7 +1562,7 @@ PageBase {
                 sourceComponent: StyledRect {
                     implicitHeight: newKeydForm.implicitHeight + Tokens.padding.large * 2
                     radius: Tokens.rounding.medium
-                    color: Colours.tPalette.m3surfaceContainerLowest
+                    color: Colours.tPalette.surfaceContainerLowest
 
                     ColumnLayout {
                         id: newKeydForm
@@ -1566,7 +1599,7 @@ PageBase {
 
                             StyledText {
                                 text: Tr.tr("Key (LHS):")
-                                color: Colours.palette.m3onSurfaceVariant
+                                color: Colours.palette.onSurfaceVariant
                                 font: Tokens.font.label.medium
                             }
 
@@ -1587,7 +1620,7 @@ PageBase {
 
                             StyledText {
                                 text: Tr.tr("Output (RHS):")
-                                color: Colours.palette.m3onSurfaceVariant
+                                color: Colours.palette.onSurfaceVariant
                                 font: Tokens.font.label.medium
                             }
 

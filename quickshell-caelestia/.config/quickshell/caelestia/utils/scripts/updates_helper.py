@@ -39,17 +39,29 @@ SHELL_LOCAL_DIR = (
 DOTS_LOCAL_DIR = HOME / ".local" / "share" / "caelestia"
 CLI_PYTHON = Path("/opt/caelestia-cli/bin/python3")
 SHELL_VERSION_BIN = Path("/usr/lib/caelestia/version")
+COMPONENTS_DIR = Path("/usr/share/caelestia/components")
 
 CACHE_ROOT = Path(os.environ.get("XDG_CACHE_HOME", str(HOME / ".cache"))) / "caelestia"
 SHELL_MIRROR_DIR = CACHE_ROOT / "upstream-shell.git"
 CLI_MIRROR_DIR = CACHE_ROOT / "upstream-cli.git"
+LIB_MIRROR_DIR = CACHE_ROOT / "upstream-lib.git"
 BACKUP_DIR = CACHE_ROOT / "backups"
 APP_UPDATES_HISTORY_FILE = CACHE_ROOT / "app-updates-history.json"
 MAX_APP_HISTORY = 30
 
 SHELL_REPO_URL = "https://github.com/caelestia-dots/shell.git"
 CLI_REPO_URL = "https://github.com/caelestia-dots/cli.git"
+LIB_REPO_URL = "https://github.com/caelestia-dots/lib.git"
 DOTS_REPO_URL = "https://github.com/caelestia-dots/caelestia.git"
+
+HYPR_ABI_PACKAGES = (
+    "hyprland",
+    "aquamarine",
+    "hyprutils",
+    "hyprgraphics",
+    "hyprlang",
+    "hyprcursor",
+)
 
 SHELL_RUNTIME_PREFIXES = (
     "components/",
@@ -183,6 +195,118 @@ def resolve_git_rev(repo_dir: Path, rev_spec: str) -> Optional[str]:
     return None
 
 
+def git_rev_list_count(repo_dir: Path, range_spec: str) -> int:
+    res = run_cmd(["git", "-C", str(repo_dir), "rev-list", "--count", range_spec])
+    if res.returncode == 0 and res.stdout.strip().isdigit():
+        return int(res.stdout.strip())
+    return 0
+
+
+def read_component_manifest(name: str) -> Tuple[str, str]:
+    """Read (version, git_revision) from /usr/share/caelestia/components/<name>.ini."""
+    manifest = COMPONENTS_DIR / f"{name}.ini"
+    if not manifest.is_file():
+        return "", ""
+    version = ""
+    git_rev = ""
+    try:
+        for raw in manifest.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw.strip()
+            if line.startswith("Version="):
+                version = line.split("=", 1)[1].strip()
+            elif line.startswith("GitRevision="):
+                git_rev = line.split("=", 1)[1].strip()
+    except OSError:
+        return "", ""
+    return version, git_rev
+
+
+def check_hyprpm_status() -> Dict[str, Any]:
+    """Detect whether hyprpm plugins have outdated headers for the installed Hyprland ABI."""
+    hyprpm_bin = shutil.which("hyprpm")
+    if not hyprpm_bin:
+        return {"available": False, "outdated": False, "pluginCount": 0, "reason": ""}
+
+    user = os.environ.get("USER") or HOME.name
+    cache_dir = Path("/var/cache/hyprpm") / user
+    state_file = cache_dir / "state.toml"
+    if not cache_dir.is_dir():
+        return {"available": True, "outdated": False, "pluginCount": 0, "reason": ""}
+
+    enabled_plugins = 0
+    for plugin_state in cache_dir.glob("*/state.toml"):
+        if plugin_state == state_file:
+            continue
+        try:
+            content = plugin_state.read_text(encoding="utf-8", errors="replace")
+            if re.search(r"^\s*enabled\s*=\s*true\b", content, re.MULTILINE):
+                enabled_plugins += 1
+        except OSError:
+            continue
+
+    if enabled_plugins == 0:
+        return {"available": True, "outdated": False, "pluginCount": 0, "reason": ""}
+
+    built_hash = ""
+    state_mtime = 0.0
+    if state_file.is_file():
+        try:
+            state_mtime = state_file.stat().st_mtime
+            content = state_file.read_text(encoding="utf-8", errors="replace")
+            m = re.search(r"^\s*hash\s*=\s*['\"]([^'\"]+)['\"]", content, re.MULTILINE)
+            if m:
+                built_hash = m.group(1).strip()
+        except OSError:
+            pass
+
+    current_abi = ""
+    hv = run_cmd(["hyprctl", "version"])
+    if hv.returncode == 0:
+        m_abi = re.search(r"Version ABI string:\s*(\S+)", hv.stdout)
+        if m_abi:
+            current_abi = m_abi.group(1).strip()
+
+    if built_hash and current_abi and built_hash != current_abi:
+        return {
+            "available": True,
+            "outdated": True,
+            "pluginCount": enabled_plugins,
+            "reason": "Hyprland ABI changed since hyprpm last built plugins",
+        }
+
+    if not built_hash:
+        return {
+            "available": True,
+            "outdated": True,
+            "pluginCount": enabled_plugins,
+            "reason": "hyprpm headers state missing",
+        }
+
+    # Check if hyprland package was updated after hyprpm state.toml was written
+    q_res = run_cmd(["xbps-query", "-p", "install-date", "hyprland"])
+    if q_res.returncode == 0 and state_mtime > 0:
+        m_dt = re.match(r"^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2})", q_res.stdout.strip())
+        if m_dt:
+            try:
+                inst_ts = (
+                    dt.datetime.strptime(m_dt.group(1), "%Y-%m-%d %H:%M")
+                    .replace(tzinfo=dt.timezone.utc)
+                    .timestamp()
+                )
+                # 120s grace window for package install-date rounding
+                if inst_ts > state_mtime + 120:
+                    return {
+                        "available": True,
+                        "outdated": True,
+                        "pluginCount": enabled_plugins,
+                        "reason": "Hyprland package updated after last hyprpm build",
+                    }
+            except ValueError:
+                pass
+
+    return {"available": True, "outdated": False, "pluginCount": enabled_plugins, "reason": ""}
+
+
 def parse_commit_tag(subject: str) -> str:
     m = re.match(r"^([a-zA-Z]+)(?:\([^)]*\))?!?:", subject.strip())
     if m:
@@ -249,6 +373,11 @@ def check_protection_status() -> Dict[str, Any]:
             "Caelestia cli.json",
             HOME / ".config" / "caelestia" / "cli.json",
             DOTFILES_DIR / "caelestia" / ".config" / "caelestia" / "cli.json",
+        ),
+        (
+            "Caelestia config.json",
+            HOME / ".config" / "caelestia" / "config.json",
+            DOTFILES_DIR / "caelestia" / ".config" / "caelestia" / "config.json",
         ),
         (
             "Hyprland shared binds (hypr-user.lua)",
@@ -707,6 +836,7 @@ def check_void_updates() -> Dict[str, Any]:
             }
         )
 
+    hyprpm_status = check_hyprpm_status()
     return {
         "ok": True,
         "error": "",
@@ -718,6 +848,9 @@ def check_void_updates() -> Dict[str, Any]:
         "xbpsSelfUpdate": xbps_self,
         "hasKernelUpdate": has_kernel,
         "hasHyprlandUpdate": has_hyprland,
+        "hyprpmOutdated": bool(hyprpm_status.get("outdated")),
+        "hyprpmPluginCount": int(hyprpm_status.get("pluginCount", 0)),
+        "hyprpmReason": hyprpm_status.get("reason", ""),
         "checkMs": int((time.monotonic() - t0) * 1000),
     }
 
@@ -763,12 +896,83 @@ def count_custom_shell_files(mirror_dir: Path, base_rev: str) -> Tuple[int, int]
     return (modified, added)
 
 
+def _detect_required_hyprland(repo_dir: Path, sha: str, subj: str) -> Optional[Tuple[int, int]]:
+    """Parse commit subject (and body when Hyprland is mentioned) for minimum Hyprland X.Y."""
+    patterns = (
+        r"update\s+for\s+hyprland\s+v?(\d+)\.(\d+)",
+        r"require[sd]?\s+hyprland\s+v?(\d+)\.(\d+)",
+        r"migrate\s+(?:to|for)\s+hyprland\s+v?(\d+)\.(\d+)",
+        r"bump[^.\n]{0,30}hyprland\s+v?(\d+)\.(\d+)",
+        r"hyprland\s+v?(\d+)\.(\d+)\+",
+    )
+    texts = [subj]
+    if "hyprland" in subj.lower() or re.search(r"^[a-z]+(?:\([^)]*\))?!:", subj):
+        body_res = run_cmd(["git", "-C", str(repo_dir), "log", "-1", "--format=%B", sha])
+        if body_res.returncode == 0 and body_res.stdout.strip():
+            texts.append(body_res.stdout)
+    for text in texts:
+        for pat in patterns:
+            m = re.search(pat, text, re.IGNORECASE)
+            if m:
+                return (int(m.group(1)), int(m.group(2)))
+    return None
+
+
+def check_lib_updates() -> Dict[str, Any]:
+    current_ver, current_rev = read_component_manifest("caelestia-lib")
+    if not current_rev:
+        return {
+            "ok": True,
+            "installed": False,
+            "error": "",
+            "currentVersion": "",
+            "currentRev": "",
+            "shortCurrentRev": "",
+            "latestRev": "",
+            "shortLatestRev": "",
+            "commitsBehind": 0,
+            "commits": [],
+        }
+
+    err = ensure_git_mirror(LIB_MIRROR_DIR, LIB_REPO_URL)
+    if err:
+        return {
+            "ok": False,
+            "installed": True,
+            "error": err,
+            "currentVersion": current_ver,
+            "currentRev": current_rev,
+            "shortCurrentRev": current_rev[:7],
+            "latestRev": "",
+            "shortLatestRev": "",
+            "commitsBehind": 0,
+            "commits": [],
+        }
+
+    latest_rev = resolve_git_rev(LIB_MIRROR_DIR, "refs/heads/main") or current_rev
+    behind = git_rev_list_count(LIB_MIRROR_DIR, f"{current_rev}..{latest_rev}") if current_rev != latest_rev else 0
+    commits = get_commit_list(LIB_MIRROR_DIR, f"{current_rev}..{latest_rev}") if behind > 0 else []
+    return {
+        "ok": True,
+        "installed": True,
+        "error": "",
+        "currentVersion": current_ver,
+        "currentRev": current_rev,
+        "shortCurrentRev": current_rev[:7],
+        "latestRev": latest_rev,
+        "shortLatestRev": latest_rev[:7],
+        "commitsBehind": behind,
+        "commits": commits,
+    }
+
+
 def check_shell_updates() -> Dict[str, Any]:
     hypr_tuple, hypr_str = detect_hyprland_version()
 
-    current_ver = "unknown"
-    current_rev = ""
-    if SHELL_VERSION_BIN.exists():
+    current_ver, current_rev = read_component_manifest("caelestia-shell")
+    if not current_ver:
+        current_ver = "unknown"
+    if not current_rev and SHELL_VERSION_BIN.exists():
         vres = run_cmd([str(SHELL_VERSION_BIN)])
         if vres.returncode == 0:
             for ln in vres.stdout.splitlines():
@@ -790,6 +994,7 @@ def check_shell_updates() -> Dict[str, Any]:
             "commitsBehind": 0,
             "gatedCommitsCount": 0,
             "gatedReason": "",
+            "gatedRequiredHyprland": "",
             "hyprlandVersion": hypr_str,
             "modifiedCustomCount": 0,
             "addedCustomCount": 0,
@@ -844,6 +1049,7 @@ def check_shell_updates() -> Dict[str, Any]:
     compatible_rev = current_rev
     gated_from_rev: Optional[str] = None
     gated_reason = ""
+    gated_req_hypr = ""
     all_new_revs: List[Tuple[str, str]] = []
 
     if rev_list_res.returncode == 0:
@@ -854,11 +1060,8 @@ def check_shell_updates() -> Dict[str, Any]:
             all_new_revs.append((sha, subj))
 
     for sha, subj in all_new_revs:
-        m = re.search(r"update for Hyprland\s+(\d+)\.(\d+)", subj, re.IGNORECASE)
-        req_ver: Optional[Tuple[int, int]] = None
-        if m:
-            req_ver = (int(m.group(1)), int(m.group(2)))
-        elif hypr_tuple < (0, 57):
+        req_ver = _detect_required_hyprland(SHELL_MIRROR_DIR, sha, subj)
+        if not req_ver and hypr_tuple < (0, 57):
             # Secondary safety check: inspect services/Hypr.qml if touched by this commit
             hypr_blob = git_blob_bytes(SHELL_MIRROR_DIR, sha, "services/Hypr.qml")
             if hypr_blob and b"focusedWorkspace?.address" in hypr_blob:
@@ -866,20 +1069,31 @@ def check_shell_updates() -> Dict[str, Any]:
 
         if req_ver and req_ver > hypr_tuple:
             gated_from_rev = sha
+            gated_req_hypr = f"{req_ver[0]}.{req_ver[1]}+"
             gated_reason = (
-                f"Requires Hyprland {req_ver[0]}.{req_ver[1]}+ (installed: {hypr_str})"
+                f"Requires Hyprland {gated_req_hypr} (installed: {hypr_str})"
             )
             break
         compatible_rev = sha
 
+    compatible_count = (
+        git_rev_list_count(SHELL_MIRROR_DIR, f"{current_rev}..{compatible_rev}")
+        if compatible_rev != current_rev
+        else 0
+    )
+    gated_count = (
+        git_rev_list_count(SHELL_MIRROR_DIR, f"{compatible_rev}..{latest_rev}")
+        if gated_from_rev
+        else 0
+    )
     compatible_commits = (
         get_commit_list(SHELL_MIRROR_DIR, f"{current_rev}..{compatible_rev}")
-        if compatible_rev != current_rev
+        if compatible_count > 0
         else []
     )
     gated_commits = (
         get_commit_list(SHELL_MIRROR_DIR, f"{compatible_rev}..{latest_rev}")
-        if gated_from_rev
+        if gated_count > 0
         else []
     )
 
@@ -902,9 +1116,10 @@ def check_shell_updates() -> Dict[str, Any]:
         "shortTargetRev": compatible_rev[:7],
         "latestUpstreamRev": latest_rev,
         "shortLatestUpstreamRev": latest_rev[:7],
-        "commitsBehind": len(compatible_commits),
-        "gatedCommitsCount": len(gated_commits),
+        "commitsBehind": compatible_count,
+        "gatedCommitsCount": gated_count,
         "gatedReason": gated_reason,
+        "gatedRequiredHyprland": gated_req_hypr,
         "hyprlandVersion": hypr_str,
         "modifiedCustomCount": mod_cnt,
         "addedCustomCount": add_cnt,
@@ -934,15 +1149,18 @@ def check_dots_updates() -> Dict[str, Any]:
             "commits": [],
         }
 
-    fetch_res = run_cmd(["git", "-C", str(DOTS_LOCAL_DIR), "fetch", "origin", "main"], timeout=60)
+    branch_res = run_cmd(["git", "-C", str(DOTS_LOCAL_DIR), "symbolic-ref", "--short", "-q", "HEAD"])
+    branch = branch_res.stdout.strip() or "main"
+    if branch == "detached":
+        branch = "main"
+
+    fetch_res = run_cmd(["git", "-C", str(DOTS_LOCAL_DIR), "fetch", "origin", branch], timeout=60)
     fetch_err = ""
     if fetch_res.returncode != 0:
         fetch_err = (fetch_res.stderr or fetch_res.stdout).strip()
 
     head_rev = resolve_git_rev(DOTS_LOCAL_DIR, "HEAD") or ""
-    latest_rev = resolve_git_rev(DOTS_LOCAL_DIR, "origin/main") or head_rev
-    branch_res = run_cmd(["git", "-C", str(DOTS_LOCAL_DIR), "symbolic-ref", "--short", "-q", "HEAD"])
-    branch = branch_res.stdout.strip() or "detached"
+    latest_rev = resolve_git_rev(DOTS_LOCAL_DIR, f"origin/{branch}") or head_rev
 
     st_res = run_cmd(["git", "-C", str(DOTS_LOCAL_DIR), "status", "--porcelain"])
     modified_files: List[str] = []
@@ -950,15 +1168,20 @@ def check_dots_updates() -> Dict[str, Any]:
         if len(ln) >= 4:
             modified_files.append(ln[3:].strip())
 
+    behind_count = (
+        git_rev_list_count(DOTS_LOCAL_DIR, f"{head_rev}..{latest_rev}")
+        if head_rev and latest_rev and head_rev != latest_rev
+        else 0
+    )
     commits = (
         get_commit_list(DOTS_LOCAL_DIR, f"{head_rev}..{latest_rev}")
-        if head_rev and latest_rev and head_rev != latest_rev
+        if behind_count > 0
         else []
     )
 
     plan = (
         compute_three_way_plan(DOTS_LOCAL_DIR, head_rev, latest_rev, DOTS_LOCAL_DIR)
-        if head_rev and latest_rev and head_rev != latest_rev
+        if behind_count > 0
         else MergePlan()
     )
 
@@ -970,7 +1193,7 @@ def check_dots_updates() -> Dict[str, Any]:
         "latestRev": latest_rev,
         "shortLatestRev": latest_rev[:7],
         "branch": branch,
-        "commitsBehind": len(commits),
+        "commitsBehind": behind_count,
         "modifiedFiles": modified_files,
         "mergeClean": plan.clean,
         "autoMergedFiles": plan.auto_merged,
@@ -980,6 +1203,48 @@ def check_dots_updates() -> Dict[str, Any]:
 
 
 def check_cli_updates() -> Dict[str, Any]:
+    cpp_ver, cpp_rev = read_component_manifest("caelestia-cli")
+    if cpp_rev:
+        err = ensure_git_mirror(CLI_MIRROR_DIR, CLI_REPO_URL)
+        if err:
+            return {
+                "ok": False,
+                "backend": "cpp",
+                "error": err,
+                "currentVersion": cpp_ver,
+                "currentRev": cpp_rev,
+                "shortCurrentRev": cpp_rev[:7],
+                "targetRev": cpp_rev,
+                "shortTargetRev": cpp_rev[:7],
+                "latestRev": "",
+                "shortLatestRev": "",
+                "commitsBehind": 0,
+                "gatedCommitsCount": 0,
+                "gatedReason": "",
+                "commits": [],
+                "gatedCommits": [],
+            }
+        latest_rev = resolve_git_rev(CLI_MIRROR_DIR, "refs/heads/main") or cpp_rev
+        behind = git_rev_list_count(CLI_MIRROR_DIR, f"{cpp_rev}..{latest_rev}") if cpp_rev != latest_rev else 0
+        commits = get_commit_list(CLI_MIRROR_DIR, f"{cpp_rev}..{latest_rev}") if behind > 0 else []
+        return {
+            "ok": True,
+            "backend": "cpp",
+            "error": "",
+            "currentVersion": cpp_ver,
+            "currentRev": cpp_rev,
+            "shortCurrentRev": cpp_rev[:7],
+            "targetRev": latest_rev,
+            "shortTargetRev": latest_rev[:7],
+            "latestRev": latest_rev,
+            "shortLatestRev": latest_rev[:7],
+            "commitsBehind": behind,
+            "gatedCommitsCount": 0,
+            "gatedReason": "",
+            "commits": commits,
+            "gatedCommits": [],
+        }
+
     if not CLI_PYTHON.exists():
         return {
             "ok": False,
@@ -1355,6 +1620,7 @@ def build_unified_changelog(
             )
 
     # 2. Gated Shell commits (visible under Pending/Gated & Shell)
+    gated_hypr_label = shell_info.get("gatedRequiredHyprland") or "newer Hyprland"
     for c in shell_info.get("gatedCommits", []):
         entries.append(
             {
@@ -1364,7 +1630,7 @@ def build_unified_changelog(
                 "tag": "gated",
                 "shortHash": c.get("shortHash", ""),
                 "subject": c.get("subject", ""),
-                "relTime": f"Hyprland 0.57+ · {c.get('relTime', '')}",
+                "relTime": f"Hyprland {gated_hypr_label} · {c.get('relTime', '')}",
                 "sortTs": int(c.get("timestamp", 0)),
             }
         )
@@ -1633,8 +1899,9 @@ def record_app_updates_history(new_entries: List[Dict[str, Any]]) -> None:
 
 
 def check_all() -> Dict[str, Any]:
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=7) as pool:
         f_void = pool.submit(check_void_updates)
+        f_lib = pool.submit(check_lib_updates)
         f_shell = pool.submit(check_shell_updates)
         f_dots = pool.submit(check_dots_updates)
         f_cli = pool.submit(check_cli_updates)
@@ -1642,6 +1909,7 @@ def check_all() -> Dict[str, Any]:
         f_apps = pool.submit(check_apps_updates)
 
         void_info = f_void.result()
+        lib_info = f_lib.result()
         shell_info = f_shell.result()
         dots_info = f_dots.result()
         cli_info = f_cli.result()
@@ -1656,6 +1924,7 @@ def check_all() -> Dict[str, Any]:
         "ok": True,
         "checkedAt": now_str,
         "void": void_info,
+        "lib": lib_info,
         "shell": shell_info,
         "dots": dots_info,
         "cli": cli_info,
@@ -1748,16 +2017,56 @@ def authorize_sudo(reporter: UpdateReporter, component: str) -> bool:
     return ok
 
 
+def _refresh_hyprpm_if_needed(reporter: UpdateReporter, force: bool = False) -> bool:
+    """Run hyprpm update && hyprpm reload when Hyprland ABI changed or headers are outdated."""
+    hyprpm_bin = shutil.which("hyprpm")
+    if not hyprpm_bin:
+        return True
+    hp = check_hyprpm_status()
+    if not force and not hp.get("outdated"):
+        return True
+    if hp.get("pluginCount", 0) == 0 and not force:
+        return True
+
+    reporter.stage(
+        "void",
+        "hyprpm",
+        "Updating hyprpm plugin headers for the new Hyprland version…",
+    )
+    rc_upd = stream_process([hyprpm_bin, "update"], reporter.log)
+    if rc_upd != 0:
+        reporter.log(f"WARNING: hyprpm update exited with code {rc_upd}")
+        return False
+
+    if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        rc_rel = stream_process([hyprpm_bin, "reload"], reporter.log)
+        if rc_rel != 0:
+            reporter.log(f"WARNING: hyprpm reload exited with code {rc_rel}")
+            return False
+    reporter.log("hyprpm plugin headers refreshed and reloaded cleanly.")
+    return True
+
+
 def run_update_void(reporter: UpdateReporter) -> Tuple[bool, bool, str]:
     """Returns (ok, reboot_recommended, error_msg)."""
     reporter.stage("void", "checking", "Checking Void Linux package repositories…")
     info = check_void_updates()
+    hyprpm_outdated = bool(info.get("hyprpmOutdated"))
     if info["pendingCount"] == 0:
+        if hyprpm_outdated:
+            ok_hp = _refresh_hyprpm_if_needed(reporter, force=True)
+            if not ok_hp:
+                return False, False, "hyprpm update failed"
+            return True, False, ""
         reporter.log("Void Linux packages are already up to date.")
         return True, False, ""
 
     if not authorize_sudo(reporter, "void"):
         return False, False, "Sudo authorization failed"
+
+    updated_hypr_abi = any(
+        pkg.get("name") in HYPR_ABI_PACKAGES for pkg in info.get("packages", [])
+    )
 
     if info.get("xbpsSelfUpdate"):
         reporter.stage("void", "xbps-self", "Updating xbps package manager first…")
@@ -1773,6 +2082,9 @@ def run_update_void(reporter: UpdateReporter) -> Tuple[bool, bool, str]:
     rc = stream_process(["sudo", "xbps-install", "-Suy"], reporter.log)
     if rc != 0:
         return False, False, f"xbps-install -Suy exited with code {rc}"
+
+    if updated_hypr_abi or check_hyprpm_status().get("outdated"):
+        _refresh_hyprpm_if_needed(reporter, force=updated_hypr_abi)
 
     reporter.log("Void Linux system update completed successfully.")
     return True, bool(info.get("hasKernelUpdate")), ""
@@ -1816,9 +2128,10 @@ def run_update_dots(reporter: UpdateReporter) -> Tuple[bool, str]:
     )
     reporter.log(f"Saved pre-update snapshot to {backup_path}")
 
+    branch = info.get("branch") or "main"
     try:
         rc_co = run_cmd(
-            ["git", "-C", str(DOTS_LOCAL_DIR), "checkout", "-f", "-B", "main", "origin/main"]
+            ["git", "-C", str(DOTS_LOCAL_DIR), "checkout", "-f", "-B", branch, f"origin/{branch}"]
         )
         if rc_co.returncode != 0:
             raise RuntimeError((rc_co.stderr or rc_co.stdout).strip())
@@ -1848,6 +2161,86 @@ def run_update_dots(reporter: UpdateReporter) -> Tuple[bool, str]:
     return True, ""
 
 
+def _patch_lib_gcc14(src_dir: Path, reporter: UpdateReporter) -> None:
+    """Fix GCC 14 std::optional<QJsonObject>::value_or({}) incompatibility if still upstream."""
+    cfg_cpp = src_dir / "src" / "config" / "config.cpp"
+    if not cfg_cpp.is_file():
+        return
+    txt = cfg_cpp.read_text(encoding="utf-8", errors="replace")
+    if "value_or({})" in txt:
+        cfg_cpp.write_text(txt.replace("value_or({})", "value_or(QJsonObject{})"), encoding="utf-8")
+        reporter.log("Applied GCC 14 value_or(QJsonObject{}) compatibility patch to caelestia-lib.")
+
+
+def run_update_lib(reporter: UpdateReporter) -> Tuple[bool, str]:
+    reporter.stage("lib", "checking", "Checking caelestia-lib updates…")
+    info = check_lib_updates()
+    if not info.get("ok"):
+        return False, info.get("error") or "Failed to check caelestia-lib"
+    if not info.get("installed"):
+        return True, ""
+    if info.get("commitsBehind", 0) == 0:
+        reporter.log(f"caelestia-lib already up to date ({info['shortCurrentRev']}).")
+        return True, ""
+
+    if not authorize_sudo(reporter, "lib"):
+        return False, "Sudo authorization failed"
+
+    target_rev = info["latestRev"]
+    build_root = Path(tempfile.mkdtemp(prefix="caelestia-lib-build-"))
+    src_dir = build_root / "src"
+    bld_dir = build_root / "build"
+    try:
+        reporter.stage("lib", "checkout", f"Cloning caelestia-lib ({target_rev[:7]})…")
+        rc_clone = stream_process(
+            ["git", "clone", "--single-branch", "--branch", "main", LIB_REPO_URL, str(src_dir)],
+            reporter.log,
+        )
+        if rc_clone != 0:
+            return False, "Failed to clone caelestia-lib"
+        rc_co = run_cmd(["git", "-C", str(src_dir), "checkout", "-q", target_rev])
+        if rc_co.returncode != 0:
+            return False, f"Failed to checkout caelestia-lib {target_rev[:7]}"
+        _patch_lib_gcc14(src_dir, reporter)
+
+        reporter.stage("lib", "configuring", "Configuring caelestia-lib CMake build…")
+        rc_cfg = stream_process(
+            [
+                "cmake",
+                "-B",
+                str(bld_dir),
+                "-S",
+                str(src_dir),
+                "-G",
+                "Ninja",
+                "-DCMAKE_BUILD_TYPE=Release",
+                "-DCMAKE_INSTALL_PREFIX=/usr",
+                "-DINSTALL_QMLDIR=lib/qt6/qml",
+                "-DDISTRIBUTOR=Void-local",
+            ],
+            reporter.log,
+        )
+        if rc_cfg != 0:
+            return False, "caelestia-lib CMake configuration failed"
+
+        reporter.stage("lib", "building", "Compiling caelestia-lib…")
+        rc_bld = stream_process(["cmake", "--build", str(bld_dir)], reporter.log)
+        if rc_bld != 0:
+            return False, "caelestia-lib build failed"
+
+        if not authorize_sudo(reporter, "lib"):
+            return False, "Sudo authorization expired before caelestia-lib install"
+
+        reporter.stage("lib", "installing", "Installing caelestia-lib to /usr…")
+        rc_inst = stream_process(["sudo", "cmake", "--install", str(bld_dir)], reporter.log)
+        if rc_inst != 0:
+            return False, f"caelestia-lib install failed (exit {rc_inst})"
+        reporter.log(f"caelestia-lib updated ({info['shortCurrentRev']} -> {target_rev[:7]}).")
+        return True, ""
+    finally:
+        shutil.rmtree(build_root, ignore_errors=True)
+
+
 def run_update_cli(reporter: UpdateReporter) -> Tuple[bool, str]:
     reporter.stage("cli", "checking", "Checking Caelestia CLI updates…")
     info = check_cli_updates()
@@ -1866,6 +2259,60 @@ def run_update_cli(reporter: UpdateReporter) -> Tuple[bool, str]:
         else:
             reporter.log(f"Caelestia CLI already up to date ({info['currentVersion']}).")
         return True, ""
+
+    if info.get("backend") == "cpp":
+        if not authorize_sudo(reporter, "cli"):
+            return False, "Sudo authorization failed"
+        build_root = Path(tempfile.mkdtemp(prefix="caelestia-cli-build-"))
+        src_dir = build_root / "src"
+        bld_dir = build_root / "build"
+        try:
+            reporter.stage("cli", "checkout", f"Cloning C++ caelestia-cli ({target_rev[:7]})…")
+            rc_clone = stream_process(
+                ["git", "clone", "--single-branch", "--branch", "main", CLI_REPO_URL, str(src_dir)],
+                reporter.log,
+            )
+            if rc_clone != 0:
+                return False, "Failed to clone caelestia-cli"
+            rc_co = run_cmd(["git", "-C", str(src_dir), "checkout", "-q", target_rev])
+            if rc_co.returncode != 0:
+                return False, f"Failed to checkout caelestia-cli {target_rev[:7]}"
+
+            reporter.stage("cli", "configuring", "Configuring caelestia-cli CMake build…")
+            rc_cfg = stream_process(
+                [
+                    "cmake",
+                    "-B",
+                    str(bld_dir),
+                    "-S",
+                    str(src_dir),
+                    "-G",
+                    "Ninja",
+                    "-DCMAKE_BUILD_TYPE=Release",
+                    "-DCMAKE_INSTALL_PREFIX=/usr",
+                    "-DDISTRIBUTOR=Void-local",
+                ],
+                reporter.log,
+            )
+            if rc_cfg != 0:
+                return False, "caelestia-cli CMake configuration failed"
+
+            reporter.stage("cli", "building", "Compiling C++ caelestia-cli…")
+            rc_bld = stream_process(["cmake", "--build", str(bld_dir)], reporter.log)
+            if rc_bld != 0:
+                return False, "caelestia-cli build failed"
+
+            if not authorize_sudo(reporter, "cli"):
+                return False, "Sudo authorization expired before caelestia-cli install"
+
+            reporter.stage("cli", "installing", "Installing caelestia-cli to /usr/bin/caelestia…")
+            rc_inst = stream_process(["sudo", "cmake", "--install", str(bld_dir)], reporter.log)
+            if rc_inst != 0:
+                return False, f"caelestia-cli install failed (exit {rc_inst})"
+            reporter.log(f"Caelestia CLI updated ({current_rev[:7]} -> {target_rev[:7]}).")
+            return True, ""
+        finally:
+            shutil.rmtree(build_root, ignore_errors=True)
 
     if not authorize_sudo(reporter, "cli"):
         return False, "Sudo authorization failed"
@@ -1934,35 +2381,35 @@ def run_update_shell(reporter: UpdateReporter) -> Tuple[bool, bool, str]:
     build_root = Path(tempfile.mkdtemp(prefix="caelestia-shell-build-"))
     src_dir = build_root / "src"
     bld_dir = build_root / "build"
-    unused_qsconf = build_root / "unused-qsconf"
 
     try:
-        reporter.stage("shell", "checkout", f"Preparing caelestia-shell source at {target_rev[:7]}…")
+        reporter.stage("shell", "checkout", f"Cloning caelestia-shell source at {target_rev[:7]}…")
         rc_clone = stream_process(
-            ["git", "clone", "--quiet", str(SHELL_MIRROR_DIR), str(src_dir)],
+            ["git", "clone", "--single-branch", "--branch", "main", SHELL_REPO_URL, str(src_dir)],
             reporter.log,
         )
         if rc_clone != 0:
-            return False, False, "Failed to clone cached shell repository"
+            return False, False, "Failed to clone caelestia-shell repository"
 
         rc_co = run_cmd(["git", "-C", str(src_dir), "checkout", "-q", target_rev])
         if rc_co.returncode != 0:
             return False, False, f"Failed to checkout {target_rev[:7]}: {rc_co.stderr.strip()}"
 
-        reporter.stage("shell", "configuring", "Configuring CMake build (Ninja, Release)…")
+        reporter.stage("shell", "configuring", "Configuring CMake build (Ninja, Release, plugin-only)…")
         rc_cfg = stream_process(
             [
                 "cmake",
                 "-B",
                 str(bld_dir),
+                "-S",
+                str(src_dir),
                 "-G",
                 "Ninja",
                 "-DCMAKE_BUILD_TYPE=Release",
                 "-DCMAKE_INSTALL_PREFIX=/usr",
-                "-DINSTALL_LIBDIR=lib/caelestia",
                 "-DINSTALL_QMLDIR=lib/qt6/qml",
-                f"-DINSTALL_QSCONFDIR={unused_qsconf}",
-                str(src_dir),
+                "-DENABLE_MODULES=plugin",
+                "-DDISTRIBUTOR=Void-local",
             ],
             reporter.log,
         )
@@ -2007,10 +2454,6 @@ def run_update_shell(reporter: UpdateReporter) -> Tuple[bool, bool, str]:
             reporter.log(f"Cleanly 3-way merged custom files: {', '.join(plan.auto_merged)}")
         if plan.preserved_custom:
             reporter.log(f"Preserved custom files: {', '.join(plan.preserved_custom)}")
-
-        # Clean up root-owned dummy qsconf inside build_root before rmtree
-        if unused_qsconf.exists():
-            subprocess.run(["sudo", "rm", "-rf", str(unused_qsconf)], check=False)
 
         reporter.log(
             f"Caelestia Shell updated ({current_rev[:7]} -> {target_rev[:7]}). "
@@ -2327,7 +2770,7 @@ def run_update_apps(reporter: UpdateReporter) -> Tuple[bool, str]:
 
 def run_update_pipeline(target: str, ndjson: bool = True) -> int:
     reporter = UpdateReporter(ndjson=ndjson)
-    valid_targets = ("all", "void", "dots", "cli", "shell", "apps")
+    valid_targets = ("all", "void", "dots", "lib", "cli", "shell", "apps")
     if target not in valid_targets:
         err = f"Invalid update target '{target}'. Expected one of {valid_targets}."
         if ndjson:
@@ -2336,8 +2779,14 @@ def run_update_pipeline(target: str, ndjson: bool = True) -> int:
             print(f"Error: {err}", file=sys.stderr)
         return 1
 
-    # Order guarantees Void updates Hyprland before Shell checks its Hyprland version gate
-    steps = ["void", "dots", "cli", "shell", "apps"] if target == "all" else [target]
+    # Order guarantees Void updates Hyprland before Shell checks its Hyprland version gate,
+    # and caelestia-lib updates before CLI and Shell rebuild against it.
+    if target == "all":
+        steps = ["void", "dots", "lib", "cli", "shell", "apps"]
+    elif target in ("cli", "shell"):
+        steps = ["lib", target]
+    else:
+        steps = [target]
 
     overall_ok = True
     errors: List[str] = []
@@ -2350,6 +2799,8 @@ def run_update_pipeline(target: str, ndjson: bool = True) -> int:
             needs_reboot = needs_reboot or reb
         elif step == "dots":
             ok, err = run_update_dots(reporter)
+        elif step == "lib":
+            ok, err = run_update_lib(reporter)
         elif step == "cli":
             ok, err = run_update_cli(reporter)
         elif step == "shell":

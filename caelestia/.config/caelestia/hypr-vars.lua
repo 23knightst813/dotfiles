@@ -12,7 +12,6 @@ return {
     ------------------
 
     -- Local overrides (kept from the user's config)
-    browser                    = "flatpak run com.microsoft.Edge --ozone-platform-hint=auto --enable-features=WaylandWindowDecorations --password-store=gnome-libsecret",
     cursorTheme                = "macOS",
     cursorSize                 = 24,
     sleepGestureCmd            = "systemctl suspend",
@@ -91,9 +90,8 @@ return {
     kbVolumeMute               = "",
 
     -- Misc
-    -- Tapping physical Left Ctrl (mapped to SUPER by keyd) opens the launcher;
-    -- SUPER + Space is also bound in hypr-user.lua.
-    kbLauncher                 = "SUPER + SUPER_L",
+    -- Tapping physical Left Super (mapped to F19 on tap, Control/win_ctrl on hold by keyd) opens the launcher.
+    kbLauncher                 = "F19",
     kbSession                  = { "CTRL + ALT + Delete", "SUPER + SHIFT + Q" },
     kbShowSidebar              = "SUPER + ALT + Page_Up",
     kbClearNotifs              = "CTRL + ALT + C",

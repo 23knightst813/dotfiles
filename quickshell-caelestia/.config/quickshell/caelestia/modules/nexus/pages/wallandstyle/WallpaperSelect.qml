@@ -7,11 +7,11 @@ import Caelestia.Components
 import Caelestia.Config
 import Caelestia.I18n
 import Caelestia.Models
+import Caelestia.Scheme
 import qs.components
 import qs.components.controls
 import qs.components.filedialog
 import qs.services
-import qs.utils
 import qs.modules.nexus.common
 
 PageBase {
@@ -25,10 +25,10 @@ PageBase {
     onSelectedColourChanged: maxSearchResults = 60
 
     readonly property var searchMatches: {
-        if (!isSearching || Wallpapers.list.length === 0)
+        if (!isSearching || Wallpapers.model.entries.length === 0)
             return [];
-        void Wallpapers.colourIndex;
-        return Wallpapers.searchWithColour(searchQuery, selectedColour, "");
+        void WallpaperColours.colourIndex;
+        return WallpaperColours.searchWithColour(searchQuery, selectedColour, "");
     }
 
     title: Tr.tr("Wallpapers")
@@ -58,9 +58,8 @@ PageBase {
                 FileDialog {
                     id: browseDialog
 
-                    title: Tr.tr("Select an image")
-                    filterLabel: Tr.tr("Image files")
-                    filters: Images.validImageExtensions
+                    title: Tr.tr("Select a wallpaper")
+                    filters: FileSystemModel.Images | FileSystemModel.Videos
                     onAccepted: path => {
                         Wallpapers.setWallpaper(path);
                         root.nState.closeSubPage();
@@ -87,11 +86,11 @@ PageBase {
         WallItem {
             imgHeight: Math.round(width * 0.3)
             radius: Tokens.rounding.extraLarge
-            source: Quickshell.shellPath("assets/wallpaper.webp")
+            source: Wallpapers.defaultWallpaper()
             text: Tr.tr("Featured wallpaper")
             fillLabel: false
             onClicked: {
-                Wallpapers.setWallpaper(Quickshell.shellPath("assets/wallpaper.webp"));
+                Wallpapers.setWallpaper(Wallpapers.defaultWallpaper());
                 root.nState.closeSubPage();
             }
         }
@@ -110,7 +109,7 @@ PageBase {
             StyledText {
                 visible: root.isSearching
                 text: root.searchMatches.length === 1 ? Tr.tr("1 result") : Tr.tr("%1 results").arg(root.searchMatches.length)
-                color: Colours.palette.m3onSurfaceVariant
+                color: Colours.palette.onSurfaceVariant
                 font: Tokens.font.body.small
             }
         }
@@ -119,7 +118,7 @@ PageBase {
             id: searchField
 
             Layout.fillWidth: true
-            visible: Wallpapers.list.length > 0
+            visible: Wallpapers.model.entries.length > 0
 
             placeholderText: Tr.tr("Search by name, category, or colour (e.g. blue, dark, #88c0d0)…")
             font: Tokens.font.body.large
@@ -165,7 +164,7 @@ PageBase {
 
             Layout.topMargin: Tokens.spacing.extraSmall
             Layout.bottomMargin: Tokens.spacing.small
-            visible: Wallpapers.list.length > 0
+            visible: Wallpapers.model.entries.length > 0
         }
 
         GridLayout {
@@ -187,12 +186,12 @@ PageBase {
                         for (let i = 0; i < limit; i++)
                             list.push(matches[i]);
                     } else {
-                        const walls = Wallpapers.list;
-                        const baseDir = Paths.wallsdir;
+                        const walls = Wallpapers.model.entries;
+                        const baseDir = LibConfig.wallpapersDir;
                         const categories = {};
                         for (const w of walls) {
                             if (w.parentDir !== baseDir) {
-                                const category = Wallpapers.getCategoryFor(w);
+                                const category = Wallpapers.categoryFor(w);
                                 if (category && (!(category in categories) || categories[category].name.localeCompare(w.name) > 0))
                                     categories[category] = w;
                             } else {
@@ -225,15 +224,15 @@ PageBase {
                         if (root.isSearching)
                             return modelData.relativePath;
 
-                        if (modelData.parentDir !== Paths.wallsdir) {
-                            const category = Wallpapers.getCategoryFor(modelData);
+                        if (modelData.parentDir !== LibConfig.wallpapersDir) {
+                            const category = Wallpapers.categoryFor(modelData);
                             return category.slice(0, 1).toUpperCase() + category.slice(1);
                         }
                         return modelData.name;
                     }
                     onClicked: {
-                        if (!root.isSearching && modelData.parentDir !== Paths.wallsdir) {
-                            root.nState.selectedWallpaperCategory = Wallpapers.getCategoryFor(modelData);
+                        if (!root.isSearching && modelData.parentDir !== LibConfig.wallpapersDir) {
+                            root.nState.selectedWallpaperCategory = Wallpapers.categoryFor(modelData);
                             root.nState.openSubPage(2); // Category page
                         } else {
                             Wallpapers.setWallpaper(modelData.path);
@@ -268,7 +267,7 @@ PageBase {
             visible: active
 
             sourceComponent: StyledRect {
-                color: Colours.tPalette.m3surfaceContainer
+                color: Colours.tPalette.surfaceContainer
                 radius: Tokens.rounding.extraLarge
                 implicitHeight: noWallsLayout.implicitHeight + Tokens.padding.extraExtraLarge * 2
 
@@ -281,14 +280,14 @@ PageBase {
                     MaterialIcon {
                         Layout.alignment: Qt.AlignHCenter
                         text: root.isSearching ? "search_off" : "hide_image"
-                        color: Colours.palette.m3outline
+                        color: Colours.palette.outline
                         fontStyle: Tokens.font.icon.extraLarge
                     }
 
                     StyledText {
                         Layout.alignment: Qt.AlignHCenter
                         text: root.isSearching ? Tr.tr("No matching wallpapers found") : Tr.tr("No local wallpapers found")
-                        color: Colours.palette.m3outline
+                        color: Colours.palette.outline
                         font: Tokens.font.title.small
                     }
                 }

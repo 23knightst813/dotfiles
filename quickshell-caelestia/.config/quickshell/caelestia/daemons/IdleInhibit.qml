@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import Caelestia.State
+import qs.services // qmllint disable unused-imports
 
 Scope {
     id: root
@@ -26,7 +27,20 @@ Scope {
         }
     }
 
-    IpcHandler {
+    Process {
+        id: lidInhibitProc
+
+        running: RuntimeState.inhibitIdle
+        command: [
+            "sh",
+            "-c",
+            "cmd=$(command -v elogind-inhibit || command -v systemd-inhibit) || exit 0; " +
+            "printf '%s\\n' \"$$\" > \"${XDG_RUNTIME_DIR:-/tmp}/caelestia-lid-inhibit.pid\"; " +
+            "exec \"$cmd\" --what=handle-lid-switch --who=Caelestia --why='Keep awake mode active' --mode=block sleep infinity"
+        ]
+    }
+
+    InternalIpc.Handler {
         function isEnabled(): bool {
             return RuntimeState.inhibitIdle;
         }
@@ -41,6 +55,14 @@ Scope {
 
         function disable(): void {
             RuntimeState.inhibitIdle = false;
+        }
+
+        function isWallpaperPlaying(): bool {
+            return PersistentState.wallpaperPlaying;
+        }
+
+        function setWallpaperPlaying(playing: bool): void {
+            PersistentState.wallpaperPlaying = playing;
         }
 
         target: "idleInhibitor"

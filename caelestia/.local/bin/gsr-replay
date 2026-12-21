@@ -1,0 +1,398 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CLIPS_DIR="${GSR_REPLAY_DIR:-$HOME/Videos/Clips}"
+DURATION="${GSR_REPLAY_SECONDS:-30}"
+MAX_BYTES="${GSR_REPLAY_MAX_BYTES:-20000000}"
+STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/gsr-replay"
+PID_FILE="$STATE_DIR/pid"
+MANUAL_FILE="$STATE_DIR/manual"
+LOCK_FILE="$STATE_DIR/lock"
+LOG_FILE="$STATE_DIR/gsr.log"
+
+# Callback invoked by `gpu-screen-recorder -sc` after saving a clip.
+# Run before taking any lock and detach notification actions so GSR isn't blocked.
+if [[ "${2:-}" == "replay" && -f "${1:-}" ]]; then
+    clip_path="$(readlink -f "$1")"
+    clip_dir="$(dirname "$clip_path")"
+    clip_name="$(basename "$clip_path")"
+    if command -v python3 >/dev/null 2>&1; then
+        clip_uri="$(python3 -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve().as_uri())' "$clip_path")"
+    else
+        clip_uri="file://$clip_path"
+    fi
+
+    setsid sh -c '
+        path=$1
+        uri=$2
+        directory=$3
+        name=$4
+        max_bytes=$5
+
+        size=$(stat -c%s "$path" 2>/dev/null || echo 0)
+        if [ "$size" -gt "$max_bytes" ] && command -v ffmpeg >/dev/null 2>&1; then
+            dur=""
+            if command -v ffprobe >/dev/null 2>&1; then
+                dur=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$path" 2>/dev/null || true)
+            fi
+            vbit=$(awk -v mb="$max_bytes" -v d="$dur" "BEGIN { if (d <= 0) d = 30; v = int(((mb * 0.92 * 8) / 1000) / d) - 160; if (v < 500) v = 500; print v }")
+            maxr=$((vbit * 11 / 10))
+            bufs=$((vbit * 2))
+            tmp="$directory/.gsr-compress-$$.mp4"
+            ok=0
+            if [ -e /dev/dri/renderD128 ]; then
+                if ffmpeg -hide_banner -loglevel error -y \
+                    -vaapi_device /dev/dri/renderD128 -i "$path" \
+                    -vf "format=nv12,hwupload" \
+                    -c:v h264_vaapi -b:v "${vbit}k" -maxrate "${vbit}k" \
+                    -c:a aac -b:a 128k -movflags +faststart "$tmp" 2>/dev/null; then
+                    ok=1
+                fi
+            fi
+            if [ "$ok" -eq 0 ]; then
+                if ffmpeg -hide_banner -loglevel error -y -i "$path" \
+                    -c:v libx264 -preset veryfast -pix_fmt yuv420p \
+                    -b:v "${vbit}k" -maxrate "${maxr}k" -bufsize "${bufs}k" \
+                    -c:a aac -b:a 128k -movflags +faststart "$tmp" 2>/dev/null; then
+                    ok=1
+                fi
+            fi
+            if [ "$ok" -eq 1 ] && [ -s "$tmp" ]; then
+                new_size=$(stat -c%s "$tmp" 2>/dev/null || echo "$size")
+                if [ "$new_size" -lt "$size" ]; then
+                    mv -f "$tmp" "$path"
+                    size="$new_size"
+                else
+                    rm -f -- "$tmp"
+                fi
+            else
+                rm -f -- "$tmp"
+            fi
+        fi
+
+        size_mb=$(awk -v s="$size" "BEGIN { printf \"%.1f MB\", s / 1000000 }")
+        body="$name ($size_mb)"
+
+        action=$(notify-send -a gsr-replay \
+            --action=watch=Watch \
+            --action=open=Open \
+            --action=delete=Delete \
+            "Clip saved" \
+            "$body") || exit 0
+
+        case "$action" in
+            watch)
+                exec xdg-open "$path"
+                ;;
+            open)
+                if ! dbus-send --session \
+                    --dest=org.freedesktop.FileManager1 \
+                    --type=method_call \
+                    /org/freedesktop/FileManager1 \
+                    org.freedesktop.FileManager1.ShowItems \
+                    "array:string:$uri" \
+                    "string:"; then
+                    exec xdg-open "$directory"
+                fi
+                ;;
+            delete)
+                rm -f -- "$path"
+                ;;
+        esac
+    ' sh "$clip_path" "$clip_uri" "$clip_dir" "$clip_name" "$MAX_BYTES" </dev/null >/dev/null 2>&1 &
+    exit 0
+fi
+
+mkdir -p "$STATE_DIR"
+
+is_running() {
+    local pid
+    [[ -r "$PID_FILE" ]] || return 1
+    pid="$(<"$PID_FILE")"
+    [[ -n "$pid" && "$pid" =~ ^[0-9]+$ ]] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    grep -qa 'gpu-screen-recorder' "/proc/$pid/cmdline" 2>/dev/null
+}
+
+is_excluded_class() {
+    local cls="${1,,}"
+    case "$cls" in
+        steam|steamwebhelper|heroic|com.heroicgameslauncher.hgl|\
+        org.prismlauncher.prismlauncher|prismlauncher|r2modman|\
+        lutris|net.lutris.lutris|bottles|com.usebottles.bottles|\
+        steam.exe|steamwebhelper.exe|explorer.exe|winecfg.exe|\
+        winedbg.exe|conhost.exe|services.exe|tabtip.exe|winedevice.exe)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+is_game_class() {
+    local cls="${1,,}"
+    [[ -n "$cls" ]] || return 1
+    [[ "$cls" =~ ^(steam_app_[0-9]+|steam_app_default|gamescope|retroarch|dolphin-emu|pcsx2.*|rpcs3|ryujinx|yuzu|citron|eden|cemu|ppsspp.*|mgba.*|melonds|duckstation.*|flycast|xemu|scummvm)$|\.exe$|terraria|tmodloader|^minecraft ]]
+}
+
+is_game_pid() {
+    local pid="$1"
+    [[ "$pid" =~ ^[0-9]+$ && "$pid" -gt 0 && -d "/proc/$pid" ]] || return 1
+
+    if [[ -r "/proc/$pid/environ" ]]; then
+        if tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null \
+            | grep -qE '^(SteamAppId=[1-9]|SteamGameId=[1-9]|STEAM_COMPAT_APP_ID=[1-9]|HEROIC_APP_NAME=.|UMU_ID=.|LUTRIS_GAME_UUID=.|GAMEMODERUNEXEC=.|WINEPREFIX=.*/(Heroic|heroic|Games|Bottles|lutris|compatdata)(/|$))'; then
+            return 0
+        fi
+    fi
+
+    local exe_path cwd_path
+    exe_path="$(readlink -f "/proc/$pid/exe" 2>/dev/null || true)"
+    cwd_path="$(readlink -f "/proc/$pid/cwd" 2>/dev/null || true)"
+    case "$exe_path" in
+        */steamapps/common/*|*/Games/*|*/PrismLauncher/instances/*) return 0 ;;
+    esac
+    case "$cwd_path" in
+        */steamapps/common/*|*/Games/*|*/PrismLauncher/instances/*) return 0 ;;
+    esac
+
+    if [[ -r "/proc/$pid/cmdline" ]]; then
+        if tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null \
+            | grep -qE 'PrismLauncher/instances/|net\.minecraft'; then
+            return 0
+        fi
+    fi
+
+    return 1
+}
+
+scan_game_windows() {
+    local mode="${1:-tag}" # "tag" or "print"
+    local found=1
+    local addr cls init_cls pid tags ctype has_tag matched
+
+    while IFS= read -r addr; do
+        IFS= read -r cls || break
+        IFS= read -r init_cls || break
+        IFS= read -r pid || break
+        IFS= read -r tags || break
+        IFS= read -r ctype || break
+
+        if is_excluded_class "$cls" || is_excluded_class "$init_cls"; then
+            continue
+        fi
+
+        has_tag=0
+        case ",$tags," in
+            *,game,*) has_tag=1 ;;
+        esac
+
+        matched=0
+        if [[ "$has_tag" -eq 1 || "$ctype" == "game" ]]; then
+            matched=1
+        elif is_game_class "$cls" || is_game_class "$init_cls"; then
+            matched=1
+        elif is_game_pid "$pid"; then
+            matched=1
+        fi
+
+        if [[ "$matched" -eq 1 ]]; then
+            found=0
+            if [[ "$mode" == "print" ]]; then
+                printf '%s\t%s\tpid=%s\ttag=%s\tctype=%s\n' "$addr" "${cls:-$init_cls}" "$pid" "$has_tag" "$ctype"
+            elif [[ "$has_tag" -eq 0 && -n "$addr" ]]; then
+                hyprctl dispatch tagwindow +game "address:$addr" >/dev/null 2>&1 || true
+            fi
+        fi
+    done < <(hyprctl clients -j 2>/dev/null | jq -r '.[] | (.address // ""), (.class // ""), (.initialClass // ""), (.pid // 0 | tostring), ((.tags // []) | map(sub("\\*$"; "")) | join(",")), (.contentType // "")' 2>/dev/null || true)
+
+    return "$found"
+}
+
+has_game_window() {
+    scan_game_windows tag
+}
+
+get_monitor() {
+    hyprctl monitors -j 2>/dev/null \
+        | jq -r '(.[] | select(.focused) | .name) // .[0].name // "eDP-1"' 2>/dev/null \
+        || printf 'eDP-1\n'
+}
+
+get_audio_arg() {
+    local def_src fallback_mic
+    def_src="$(pactl get-default-source 2>/dev/null || true)"
+    if [[ -n "$def_src" && "$def_src" != bluez_input.* ]]; then
+        printf 'default_output|default_input\n'
+        return 0
+    fi
+
+    # Avoid triggering Bluetooth HFP/HSP mono mode; prefer a non-Bluetooth mic (e.g. built-in mic)
+    fallback_mic="$(gpu-screen-recorder --list-audio-devices 2>/dev/null \
+        | awk -F'|' '$1 !~ /^default_/ && $1 !~ /^bluez_/ && $1 !~ /\.monitor$/ { print $1; exit }')"
+
+    if [[ -n "$fallback_mic" ]]; then
+        printf 'default_output|%s\n' "$fallback_mic"
+    else
+        printf 'default_output\n'
+    fi
+}
+
+get_video_bitrate_kbps() {
+    if [[ -n "${GSR_REPLAY_BITRATE_KBPS:-}" ]]; then
+        printf '%s\n' "$GSR_REPLAY_BITRATE_KBPS"
+        return 0
+    fi
+    local dur="$DURATION"
+    if [[ -z "$dur" || "$dur" -le 0 ]] 2>/dev/null; then
+        dur=30
+    fi
+    local vbit=$(( ((MAX_BYTES * 92 / 100) * 8 / 1000 / dur) - 250 ))
+    if [[ "$vbit" -lt 1000 ]]; then
+        vbit=1000
+    fi
+    printf '%s\n' "$vbit"
+}
+
+notify() {
+    command -v notify-send >/dev/null 2>&1 || return 0
+    notify-send -a gsr-replay "$@" >/dev/null 2>&1 || true
+}
+
+start_replay() {
+    local mode="${1:-auto}"
+    mkdir -p "$CLIPS_DIR" "$STATE_DIR"
+
+    if [[ "$mode" == "manual" ]]; then
+        touch "$MANUAL_FILE"
+    fi
+
+    if is_running; then
+        return 0
+    fi
+
+    # Avoid interfering with an existing gpu-screen-recorder instance (e.g. `caelestia record`).
+    if pidof gpu-screen-recorder >/dev/null 2>&1; then
+        return 0
+    fi
+
+    local monitor audio_arg video_bitrate pid err_line
+    monitor="$(get_monitor)"
+    audio_arg="$(get_audio_arg)"
+    video_bitrate="$(get_video_bitrate_kbps)"
+
+    setsid gpu-screen-recorder \
+        -w "$monitor" \
+        -f 60 \
+        -fm vfr \
+        -c mp4 \
+        -k h264 \
+        -ac aac \
+        -bm cbr \
+        -q "$video_bitrate" \
+        -r "$DURATION" \
+        -replay-storage ram \
+        -a "$audio_arg" \
+        -sc "$0" \
+        -o "$CLIPS_DIR" \
+        </dev/null >"$LOG_FILE" 2>&1 9>&- &
+    pid=$!
+
+    printf '%s\n' "$pid" >"$PID_FILE"
+    sleep 0.4
+
+    if ! kill -0 "$pid" 2>/dev/null; then
+        rm -f "$PID_FILE" "$MANUAL_FILE"
+        err_line="$(tail -n 1 "$LOG_FILE" 2>/dev/null || echo "Exited immediately")"
+        notify "Replay buffer failed" "$err_line"
+        return 1
+    fi
+
+    if [[ "$mode" == "manual" ]]; then
+        notify "Replay buffer started" "Keeping last ${DURATION}s in RAM"
+    fi
+}
+
+stop_replay() {
+    local should_notify="${1:-}"
+    rm -f "$MANUAL_FILE"
+
+    if is_running; then
+        local pid i
+        pid="$(<"$PID_FILE")"
+        kill -INT "$pid" 2>/dev/null || true
+        for ((i = 0; i < 30; i++)); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.1
+        done
+        rm -f "$PID_FILE"
+    fi
+
+    if [[ "$should_notify" == "notify" ]]; then
+        notify "Replay buffer stopped"
+    fi
+}
+
+cmd="${1:-status}"
+
+case "$cmd" in
+    start)
+        mode="auto"
+        [[ "${2:-}" == "--manual" ]] && mode="manual"
+        exec 9>"$LOCK_FILE"
+        flock 9
+        start_replay "$mode"
+        ;;
+    stop)
+        should_notify=""
+        [[ "${2:-}" == "--notify" ]] && should_notify="notify"
+        exec 9>"$LOCK_FILE"
+        flock 9
+        stop_replay "$should_notify"
+        ;;
+    toggle)
+        exec 9>"$LOCK_FILE"
+        flock 9
+        if is_running; then
+            stop_replay notify
+        else
+            start_replay manual
+        fi
+        ;;
+    save)
+        if is_running; then
+            kill -USR1 "$(<"$PID_FILE")"
+        else
+            notify "Replay buffer not running" "Starts automatically in games, or press Super+Alt+G"
+        fi
+        ;;
+    sync)
+        sleep 0.25
+        exec 9>"$LOCK_FILE"
+        flock 9
+        if has_game_window; then
+            start_replay auto
+        elif [[ ! -f "$MANUAL_FILE" ]] && is_running; then
+            stop_replay
+        fi
+        ;;
+    check-games)
+        scan_game_windows print
+        ;;
+    status)
+        if is_running; then
+            pid="$(<"$PID_FILE")"
+            mode="auto"
+            [[ -f "$MANUAL_FILE" ]] && mode="manual"
+            monitor="$(get_monitor)"
+            printf 'running (pid=%s, mode=%s, duration=%ss, monitor=%s, clips=%s)\n' \
+                "$pid" "$mode" "$DURATION" "$monitor" "$CLIPS_DIR"
+        else
+            printf 'stopped (duration=%ss, clips=%s)\n' "$DURATION" "$CLIPS_DIR"
+            exit 1
+        fi
+        ;;
+    *)
+        printf 'Usage: %s {start [--manual]|stop [--notify]|toggle|save|sync|check-games|status}\n' "$(basename "$0")" >&2
+        exit 2
+        ;;
+esac

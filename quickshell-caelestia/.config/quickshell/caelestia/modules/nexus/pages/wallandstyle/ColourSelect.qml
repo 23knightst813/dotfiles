@@ -5,9 +5,9 @@ import QtQuick.Layouts
 import Quickshell
 import Caelestia.Config
 import Caelestia.I18n
+import Caelestia.Scheme
 import qs.components
 import qs.components.controls
-import qs.services
 import qs.modules.nexus.common
 
 PageBase {
@@ -34,7 +34,7 @@ PageBase {
     ]
 
     ColumnLayout {
-        anchors.horizontalCenter: parent.horizontalCente
+        anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: parent.top
         width: root.cappedWidth
         spacing: Tokens.spacing.extraSmall / 2
@@ -48,16 +48,19 @@ PageBase {
             first: true
             text: Tr.tr("Dark theme")
             subtext: Tr.tr("Switch between dark and light appearance")
-            checked: !Colours.light
-            onToggled: Colours.setMode(checked ? "dark" : "light")
+            checked: Colours.mode === Colours.Dark
+            onToggled: Colours.setMode(checked ? Colours.Dark : Colours.Light)
         }
 
         ToggleRow {
             last: true
             text: Tr.tr("Smart colour scheme")
             subtext: Tr.tr("Derive theme mode and variant from the wallpaper")
-            checked: GlobalConfig.services.smartScheme
-            onToggled: GlobalConfig.services.smartScheme = checked
+            checked: LibConfig.smartMode && LibConfig.smartFlavour
+            onToggled: {
+                LibConfig.smartMode = checked;
+                LibConfig.smartFlavour = checked;
+            }
         }
 
         SectionHeader {
@@ -80,7 +83,7 @@ PageBase {
                 trailingIcon: Colours.scheme === modelData.id ? "check" : ""
 
                 onClicked: {
-                    Quickshell.execDetached(["caelestia", "scheme", "set", "--notify", "-n", modelData.id]);
+                    Quickshell.execDetached(["caelestia", "scheme", "set", "-n", modelData.id]);
                 }
             }
         }

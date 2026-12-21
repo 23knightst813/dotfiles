@@ -12,6 +12,7 @@ Singleton {
 
     property list<var> sections: []
     property list<string> metaInterceptedKeys: []
+    property list<string> winCtrlMetaKeys: []
     property bool keydInSync: true
     property int totalShortcuts: 0
     property int totalConflicts: 0
@@ -86,6 +87,19 @@ Singleton {
         );
     }
 
+    function setPluginOption(pluginName: string, optionKey: string, binds: var): void {
+        const payload = {
+            plugin: pluginName,
+            optionKey: optionKey,
+            binds: binds
+        };
+        _run(
+            ["set-plugin-opt", JSON.stringify(payload)],
+            Tr.tr("Plugin shortcut updated"),
+            Tr.tr("%1.%2 saved to hypr-user.lua and reloaded").arg(pluginName).arg(optionKey)
+        );
+    }
+
     function deleteCustomBind(source: string, lineNumber: int): void {
         const payload = {
             source: source,
@@ -140,6 +154,8 @@ Singleton {
         const key = parts[1].toLowerCase();
         if (mod !== "SUPER" && mod !== "MOD4")
             return false;
+        if (root.winCtrlMetaKeys.includes(key))
+            return false;
         return root.metaInterceptedKeys.includes(key);
     }
 
@@ -166,6 +182,8 @@ Singleton {
                 root.sections = data.sections;
             if (data.metaInterceptedKeys)
                 root.metaInterceptedKeys = data.metaInterceptedKeys;
+            if (data.winCtrlMetaKeys)
+                root.winCtrlMetaKeys = data.winCtrlMetaKeys;
             if (typeof data.keydInSync === "boolean")
                 root.keydInSync = data.keydInSync;
             if (typeof data.totalShortcuts === "number")
@@ -191,7 +209,7 @@ Singleton {
 
     Component.onCompleted: refresh()
 
-    IpcHandler {
+    InternalIpc.Handler {
         function inspect(sectionId: string, editId: string, filterId: string, query: string): void {
             root.uiActionRequested(sectionId, editId, filterId, query);
         }

@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import Caelestia.Config
 import Caelestia.I18n
+import Caelestia.Scheme
 import qs.components
 import qs.services
 
@@ -17,9 +18,9 @@ RowLayout {
         if (hoveredLabel)
             return hoveredLabel;
         if (selectedColour) {
-            for (let i = 0; i < Wallpapers.colourSwatches.length; i++) {
-                if (Wallpapers.colourSwatches[i].id === selectedColour)
-                    return Wallpapers.colourSwatches[i].label;
+            for (let i = 0; i < WallpaperColours.colourSwatches.length; i++) {
+                if (WallpaperColours.colourSwatches[i].id === selectedColour)
+                    return WallpaperColours.colourSwatches[i].label;
             }
         }
         return "";
@@ -33,7 +34,7 @@ RowLayout {
         spacing: Tokens.spacing.small
 
         Repeater {
-            model: Wallpapers.colourSwatches
+            model: WallpaperColours.colourSwatches
 
             StyledRect {
                 id: swatch
@@ -46,7 +47,7 @@ RowLayout {
                 radius: Tokens.rounding.full
                 color: modelData.hex
                 border.width: isSelected ? 2 : 1
-                border.color: isSelected ? Colours.palette.m3primary : Qt.alpha(Colours.palette.m3outline, 0.35)
+                border.color: isSelected ? Colours.palette.primary : Qt.alpha(Colours.palette.outline, 0.35)
                 scale: isSelected ? 1.12 : (stateLayer.containsMouse ? 1.08 : 1.0)
 
                 Behavior on scale {
@@ -99,8 +100,8 @@ RowLayout {
 
     StyledText {
         visible: text.length > 0
-        text: root.activeLabel ? Tr.tr(root.activeLabel) : (Wallpapers.colourIndexing ? Tr.tr("Indexing colours…") : "")
-        color: Colours.palette.m3onSurfaceVariant
+        text: root.activeLabel ? Tr.tr(root.activeLabel) : (WallpaperColours.colourIndexing ? Tr.tr("Indexing colours…") : "")
+        color: Colours.palette.onSurfaceVariant
         font: Tokens.font.label.medium
     }
 }

@@ -11,6 +11,7 @@ Searcher {
     id: root
 
     property bool loading: true
+    property string _binPath: ""
 
     function transformSearch(search: string): string {
         return search.slice(`${GlobalConfig.launcher.actionPrefix}game `.length);
@@ -21,9 +22,14 @@ Searcher {
     }
 
     function reload(): void {
-        if (!getGames.running) {
+        if (root._binPath.length > 0) {
+            if (!getGames.running) {
+                root.loading = true;
+                getGames.running = true;
+            }
+        } else if (!buildProc.running) {
             root.loading = true;
-            getGames.running = true;
+            buildProc.running = true;
         }
     }
 
@@ -39,10 +45,53 @@ Searcher {
     }
 
     Process {
-        id: getGames
+        id: buildProc
 
         running: true
-        command: ["python3", `${Quickshell.shellDir}/scripts/list-games.py`]
+        command: [
+            "sh",
+            "-c",
+            "src=\"$1\"; " +
+            "bin=\"$HOME/.cache/caelestia/list-games\"; " +
+            "if [ ! -x \"$bin\" ] || { [ -r \"$src\" ] && [ \"$src\" -nt \"$bin\" ]; }; then " +
+            "  [ -r \"$src\" ] || exit 1; " +
+            "  command -v cc >/dev/null 2>&1 || exit 1; " +
+            "  mkdir -p \"$HOME/.cache/caelestia\" || exit 1; " +
+            "  tmp=\"$bin.tmp.$$\"; " +
+            "  if cc -O2 -std=c11 -Wall -Wextra -o \"$tmp\" \"$src\" 2>/dev/null; then " +
+            "    mv -f \"$tmp\" \"$bin\" || { rm -f \"$tmp\"; exit 1; }; " +
+            "  else " +
+            "    rm -f \"$tmp\"; exit 1; " +
+            "  fi; " +
+            "fi; " +
+            "printf '%s\\n' \"$bin\"",
+            "--",
+            `${Quickshell.shellDir}/scripts/list-games.c`
+        ]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const bin = text.trim();
+                if (bin.length > 0) {
+                    root._binPath = bin;
+                    getGames.running = true;
+                } else {
+                    root.loading = false;
+                }
+            }
+        }
+        onExited: exitCode => {
+            if (exitCode !== 0) {
+                console.warn("Failed to build list-games binary (exit", exitCode, ")");
+                root.loading = false;
+            }
+        }
+    }
+
+    Process {
+        id: getGames
+
+        running: false
+        command: [root._binPath]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
@@ -55,6 +104,10 @@ Searcher {
                     root.loading = false;
                 }
             }
+        }
+        onExited: exitCode => {
+            if (exitCode !== 0)
+                root.loading = false;
         }
     }
 

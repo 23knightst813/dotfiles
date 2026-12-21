@@ -32,7 +32,23 @@ Singleton {
         repoWarning: "",
         xbpsSelfUpdate: false,
         hasKernelUpdate: false,
-        hasHyprlandUpdate: false
+        hasHyprlandUpdate: false,
+        hyprpmOutdated: false,
+        hyprpmPluginCount: 0,
+        hyprpmReason: ""
+    })
+
+    property var libInfo: ({
+        ok: true,
+        installed: false,
+        error: "",
+        currentVersion: "",
+        currentRev: "",
+        shortCurrentRev: "",
+        latestRev: "",
+        shortLatestRev: "",
+        commitsBehind: 0,
+        commits: []
     })
 
     property var shellInfo: ({
@@ -48,6 +64,7 @@ Singleton {
         commitsBehind: 0,
         gatedCommitsCount: 0,
         gatedReason: "",
+        gatedRequiredHyprland: "",
         hyprlandVersion: "",
         modifiedCustomCount: 0,
         addedCustomCount: 0,
@@ -142,20 +159,23 @@ Singleton {
     readonly property bool busy: checking || updating
     readonly property bool dotfilesNeedsSync: !(dotfilesInfo?.inSync ?? true)
     readonly property int voidPendingCount: voidInfo?.pendingCount ?? 0
+    readonly property bool hyprpmOutdated: Boolean(voidInfo?.hyprpmOutdated ?? false)
+    readonly property int libPendingCount: libInfo?.commitsBehind ?? 0
     readonly property int shellPendingCount: shellInfo?.commitsBehind ?? 0
     readonly property int dotsPendingCount: dotsInfo?.commitsBehind ?? 0
     readonly property int cliPendingCount: cliInfo?.commitsBehind ?? 0
     readonly property int appsPendingCount: appsInfo?.pendingCount ?? 0
 
     readonly property int componentsWithUpdates:
-        (voidPendingCount > 0 ? 1 : 0) +
+        (voidPendingCount > 0 || hyprpmOutdated ? 1 : 0) +
+        (libPendingCount > 0 ? 1 : 0) +
         (shellPendingCount > 0 ? 1 : 0) +
         (dotsPendingCount > 0 ? 1 : 0) +
         (cliPendingCount > 0 ? 1 : 0) +
         (appsPendingCount > 0 ? 1 : 0)
 
     readonly property int totalUpdateCount:
-        voidPendingCount + shellPendingCount + dotsPendingCount + cliPendingCount + appsPendingCount
+        voidPendingCount + (hyprpmOutdated ? 1 : 0) + libPendingCount + shellPendingCount + dotsPendingCount + cliPendingCount + appsPendingCount
 
     readonly property bool hasPrecheckConflicts:
         !(shellInfo?.mergeClean ?? true) || !(dotsInfo?.mergeClean ?? true)
@@ -250,7 +270,7 @@ Singleton {
             "setsid",
             "sh",
             "-c",
-            "caelestia shell -r -d && sleep 1.5 && qs -c caelestia ipc call nexus openUpdates >/dev/null 2>&1"
+            "caelestia shell restart -d && sleep 1.5 && qs -c caelestia ipc call nexus openUpdates >/dev/null 2>&1"
         ]);
     }
 
@@ -296,6 +316,8 @@ Singleton {
             root.lastChecked = String(data.checkedAt);
         if (data.void)
             root.voidInfo = data.void;
+        if (data.lib)
+            root.libInfo = data.lib;
         if (data.shell)
             root.shellInfo = data.shell;
         if (data.dots)
@@ -395,7 +417,7 @@ Singleton {
         }
     }
 
-    IpcHandler {
+    InternalIpc.Handler {
         function reload(): void {
             root.checkUpdates();
         }

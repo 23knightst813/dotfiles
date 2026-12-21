@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/lid-caffeine-power"
+LOCK_FILE="$STATE_DIR/lock"
+ACTIVE_FILE="$STATE_DIR/active"
+NO_TURBO_PATH="/sys/devices/system/cpu/intel_pstate/no_turbo"
+AC_ONLINE_PATH="/sys/class/power_supply/AC/online"
+KBD_BACKLIGHT_DEV="dell::kbd_backlight"
+GSR_BIN="$HOME/.local/bin/gsr-replay"
+
+mkdir -p "$STATE_DIR"
+
+enter_mode() {
+    if [[ -f "$ACTIVE_FILE" ]]; then
+        exit 0
+    fi
+    : >"$ACTIVE_FILE"
+
+    # CPU Turbo Boost: disable on battery only
+    if [[ -r "$AC_ONLINE_PATH" && "$(<"$AC_ONLINE_PATH")" == "0" && -r "$NO_TURBO_PATH" ]]; then
+        local nt
+        nt="$(<"$NO_TURBO_PATH")"
+        if [[ "$nt" == "0" || "$nt" == "1" ]]; then
+            printf '%s\n' "$nt" >"$STATE_DIR/no_turbo"
+            if [[ "$nt" == "0" ]]; then
+                printf '1\n' | sudo -n tee "$NO_TURBO_PATH" >/dev/null || true
+            fi
+        fi
+    fi
+
+    # Keyboard backlight
+    if command -v brightnessctl >/dev/null 2>&1; then
+        local kbd
+        if kbd="$(brightnessctl -d "$KBD_BACKLIGHT_DEV" get 2>/dev/null)" && [[ "$kbd" =~ ^[0-9]+$ ]]; then
+            printf '%s\n' "$kbd" >"$STATE_DIR/kbd_backlight"
+            if (( kbd > 0 )); then
+                brightnessctl -q -d "$KBD_BACKLIGHT_DEV" set 0 || true
+            fi
+        fi
+    fi
+
+    # Bluetooth
+    if command -v bluetoothctl >/dev/null 2>&1; then
+        if bluetoothctl show 2>/dev/null | grep -q 'Powered: yes'; then
+            printf 'yes\n' >"$STATE_DIR/bt_powered"
+            bluetoothctl power off >/dev/null 2>&1 || true
+        fi
+    fi
+
+    # GPU replay buffer (gsr-replay)
+    if [[ -x "$GSR_BIN" ]]; then
+        local gsr_status
+        if gsr_status="$("$GSR_BIN" status 2>/dev/null)"; then
+            if [[ "$gsr_status" == *"mode=manual"* ]]; then
+                printf 'manual\n' >"$STATE_DIR/gsr_mode"
+            else
+                printf 'auto\n' >"$STATE_DIR/gsr_mode"
+            fi
+            "$GSR_BIN" stop >/dev/null 2>&1 || true
+        fi
+    fi
+
+    # Animated wallpaper
+    if command -v caelestia >/dev/null 2>&1; then
+        local wp
+        wp="$(caelestia shell ipc idleInhibitor isWallpaperPlaying 2>/dev/null | tr -d '[:space:]' || true)"
+        if [[ "$wp" == "true" ]]; then
+            printf 'true\n' >"$STATE_DIR/wallpaper_playing"
+            caelestia shell ipc idleInhibitor setWallpaperPlaying false >/dev/null 2>&1 || true
+        fi
+    fi
+}
+
+leave_mode() {
+    if [[ ! -f "$ACTIVE_FILE" ]]; then
+        exit 0
+    fi
+
+    # CPU Turbo Boost
+    if [[ -f "$STATE_DIR/no_turbo" ]]; then
+        local nt
+        nt="$(<"$STATE_DIR/no_turbo")"
+        if [[ "$nt" == "0" || "$nt" == "1" ]]; then
+            printf '%s\n' "$nt" | sudo -n tee "$NO_TURBO_PATH" >/dev/null || true
+        fi
+        rm -f "$STATE_DIR/no_turbo"
+    fi
+
+    # Keyboard backlight
+    if [[ -f "$STATE_DIR/kbd_backlight" ]]; then
+        local kbd
+        kbd="$(<"$STATE_DIR/kbd_backlight")"
+        if [[ "$kbd" =~ ^[0-9]+$ ]] && command -v brightnessctl >/dev/null 2>&1; then
+            brightnessctl -q -d "$KBD_BACKLIGHT_DEV" set "$kbd" || true
+        fi
+        rm -f "$STATE_DIR/kbd_backlight"
+    fi
+
+    # Bluetooth
+    if [[ -f "$STATE_DIR/bt_powered" ]]; then
+        if [[ "$(<"$STATE_DIR/bt_powered")" == "yes" ]] && command -v bluetoothctl >/dev/null 2>&1; then
+            bluetoothctl power on >/dev/null 2>&1 || true
+        fi
+        rm -f "$STATE_DIR/bt_powered"
+    fi
+
+    # Animated wallpaper
+    if [[ -f "$STATE_DIR/wallpaper_playing" ]]; then
+        if [[ "$(<"$STATE_DIR/wallpaper_playing")" == "true" ]] && command -v caelestia >/dev/null 2>&1; then
+            caelestia shell ipc idleInhibitor setWallpaperPlaying true >/dev/null 2>&1 || true
+        fi
+        rm -f "$STATE_DIR/wallpaper_playing"
+    fi
+
+    # GPU replay buffer (gsr-replay)
+    if [[ -f "$STATE_DIR/gsr_mode" ]]; then
+        local mode
+        mode="$(<"$STATE_DIR/gsr_mode")"
+        if [[ -x "$GSR_BIN" ]]; then
+            if [[ "$mode" == "manual" ]]; then
+                "$GSR_BIN" start --manual >/dev/null 2>&1 || true
+            else
+                "$GSR_BIN" sync >/dev/null 2>&1 || true
+            fi
+        fi
+        rm -f "$STATE_DIR/gsr_mode"
+    fi
+
+    rm -f "$ACTIVE_FILE"
+}
+
+show_status() {
+    if [[ -f "$ACTIVE_FILE" ]]; then
+        echo "active"
+    else
+        echo "inactive"
+    fi
+    local f
+    for f in no_turbo kbd_backlight bt_powered gsr_mode wallpaper_playing; do
+        if [[ -f "$STATE_DIR/$f" ]]; then
+            echo "  $f=$(<"$STATE_DIR/$f")"
+        fi
+    done
+}
+
+cmd="${1:-status}"
+exec 9>"$LOCK_FILE"
+flock 9
+
+case "$cmd" in
+    enter)  enter_mode ;;
+    leave)  leave_mode ;;
+    status) show_status ;;
+    *)
+        echo "Usage: $(basename "$0") {enter|leave|status}" >&2
+        exit 2
+        ;;
+esac

@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import Quickshell.Services.UPower
 import Caelestia.Config
 import Caelestia.I18n
+import Caelestia.Scheme
 import Caelestia.Services
 import qs.components
 import qs.services
@@ -28,7 +29,7 @@ Item {
                 Layout.alignment: Qt.AlignHCenter
                 text: "tune"
                 fontStyle: Tokens.font.icon.builders.extraLarge.scale(2).build()
-                color: Colours.palette.m3onSurfaceVariant
+                color: Colours.palette.onSurfaceVariant
             }
 
             StyledText {
@@ -36,14 +37,14 @@ Item {
                 Layout.alignment: Qt.AlignHCenter
                 text: Tr.tr("No widgets enabled")
                 font: Tokens.font.title.large
-                color: Colours.palette.m3onSurface
+                color: Colours.palette.onSurface
             }
 
             StyledText {
                 Layout.alignment: Qt.AlignHCenter
                 text: Tr.tr("Enable widgets in the dashboard settings")
                 font: Tokens.font.body.small
-                color: Colours.palette.m3onSurfaceVariant
+                color: Colours.palette.onSurfaceVariant
             }
         }
     }
@@ -74,7 +75,7 @@ Item {
                     subLabel: Cpu.name
                     usage: Cpu.percentage
                     temperature: Cpu.temperature
-                    accent: Colours.palette.m3primary
+                    accent: Colours.palette.primary
 
                     ServiceRef {
                         service: Cpu
@@ -97,10 +98,10 @@ Item {
                     subLabel: useIntelGpu ? (IntelGpu.name || Gpu.name) : (Gpu.name || (Gpu.detecting ? Tr.tr("Detecting GPU...") : Tr.trCtx("None", "GPU name")))
                     usage: useIntelGpu ? IntelGpu.percentage : Gpu.percentage
                     temperature: useIntelGpu ? IntelGpu.temperature : Gpu.temperature
-                    accent: Colours.palette.m3secondary
+                    accent: Colours.palette.secondary
 
                     detailIcon: showGpuClock ? "speed" : (temperature > 90 ? "thermometer_alert" : "thermometer")
-                    detailIconColor: showGpuClock ? accent : (temperature > 90 ? Colours.palette.m3error : accent)
+                    detailIconColor: showGpuClock ? accent : (temperature > 90 ? Colours.palette.error : accent)
                     detailText: showGpuClock ? IntelGpu.freqText : Units.formatSensorTemp(temperature)
                     detailSubText: showGpuClock ? IntelGpu.maxFreqText : ""
                     detailProgress: showGpuClock ? IntelGpu.freqRatio : temperature / 100
@@ -136,7 +137,7 @@ Item {
                     label: Tr.tr("NPU")
                     subLabel: Npu.name
                     usage: Npu.percentage
-                    accent: Colours.palette.m3tertiary
+                    accent: Colours.palette.tertiary
 
                     detailIcon: "speed"
                     detailText: Npu.freqText

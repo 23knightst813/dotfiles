@@ -69,6 +69,12 @@ SECTIONS_META = [
         "description": "Playback controls, speaker/mic mute, volume, and display brightness",
     },
     {
+        "id": "universal",
+        "title": "Universal, Plugin & App Hotkeys",
+        "icon": "extension",
+        "description": "GloView Mission Control, GPU instant replay (gsr-replay), hardware app triggers, and Wayland app global shortcuts",
+    },
+    {
         "id": "custom",
         "title": "Custom & Host Overrides",
         "icon": "tune",
@@ -394,10 +400,32 @@ def summarize_lua_action(action_expr: str) -> Tuple[str, str, str]:
         cmd = m_exec.group(2)
         return ("exec", cmd, f"Run: {cmd}")
 
+    m_exec_long = re.match(r"^hl\.dsp\.exec_cmd\(\s*\[\[(.*)\]\]\s*\)$", s)
+    if m_exec_long:
+        cmd = m_exec_long.group(1)
+        return ("exec", cmd, f"Run: {cmd}")
+
+    m_exec_home = re.match(r'^hl\.dsp\.exec_cmd\(\s*home\s*\.\.\s*(["\'])(.*)\1\s*\)$', s)
+    if m_exec_home:
+        rel = m_exec_home.group(2)
+        cmd = f"~{rel}"
+        return ("exec", cmd, f"Run: {cmd}")
+
     m_glob = re.match(r'^hl\.dsp\.global\(\s*(["\'])(.*)\1\s*\)$', s)
     if m_glob:
         target = m_glob.group(2)
         return ("global", target, f"Shell action: {target}")
+
+    m_plugin = re.match(r"^hl\.plugin\.([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)$", s)
+    if m_plugin:
+        return ("lua", s, f"Plugin action: {m_plugin.group(1)}.{m_plugin.group(2)}")
+
+    if s == "hl.dsp.window.drag()":
+        return ("lua", s, "Drag window with mouse")
+    if s == "hl.dsp.window.resize()":
+        return ("lua", s, "Resize window with mouse")
+    if s == "fullscreen_screenshot":
+        return ("lua", s, "Game-aware fullscreen screenshot")
 
     m_spec = re.match(r'^hl\.dsp\.workspace\.toggle_special\(\s*(["\'])(.*)\1\s*\)$', s)
     if m_spec:
@@ -420,6 +448,11 @@ def summarize_lua_action(action_expr: str) -> Tuple[str, str, str]:
 def build_lua_action_expr(action_type: str, action_target: str) -> str:
     t = action_target.strip()
     if action_type == "exec":
+        if t.startswith("~/"):
+            escaped = t[1:].replace("\\", "\\\\").replace('"', '\\"')
+            return f'hl.dsp.exec_cmd(home .. "{escaped}")'
+        if '"' in t and "'" in t:
+            return f"hl.dsp.exec_cmd([[{t}]])"
         if '"' in t and "'" not in t:
             return f"hl.dsp.exec_cmd('{t}')"
         escaped = t.replace("\\", "\\\\").replace('"', '\\"')
@@ -435,22 +468,322 @@ def build_lua_action_expr(action_type: str, action_target: str) -> str:
     return t
 
 
-def parse_custom_lua_binds(path: str, source_tag: str) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+def _balanced_parens(s: str) -> bool:
+    depth = 0
+    in_str: Optional[str] = None
+    in_long_str = False
+    escape = False
+    i = 0
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if in_long_str:
+            if ch == "]" and i + 1 < n and s[i + 1] == "]":
+                in_long_str = False
+                i += 2
+                continue
+            i += 1
+            continue
+        if in_str:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch == "[" and i + 1 < n and s[i + 1] == "[":
+            in_long_str = True
+            i += 2
+            continue
+        if ch in ('"', "'"):
+            in_str = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+        i += 1
+    return depth == 0 and not in_str and not in_long_str
+
+
+def _classify_custom_bind(key_combo: str, action_type: str, action_target: str, action_expr: str, comment: str) -> Tuple[str, str]:
+    """Return (target_section, friendly_title) for a parsed hl.bind entry."""
+    lower_target = (action_target or "").lower()
+    lower_expr = (action_expr or "").lower()
+    lower_key = (key_combo or "").lower()
+
+    if "gsr-replay save" in lower_target or "gsr-replay save" in lower_expr:
+        return ("universal", "GPU Replay: Save 30s instant replay clip")
+    if "gsr-replay toggle" in lower_target or "gsr-replay toggle" in lower_expr:
+        return ("universal", "GPU Replay: Toggle replay buffer on/off")
+    if "hl.plugin.gloview.open" in lower_expr:
+        return ("universal", "GloView: Open Mission Control")
+    if lower_key == "code:201" or "agy" in lower_target or "antigravity" in lower_target:
+        return ("universal", "Antigravity HUD (Copilot key)")
+    if action_type == "global" and ":" in action_target and not action_target.startswith("caelestia:"):
+        app_id = action_target.split(":", 1)[0]
+        pretty_app = _pretty_app_name(app_id)
+        return ("universal", f"{pretty_app}: {comment or action_target}")
+
+    if "caelestia shell -k" in lower_target:
+        return ("custom", "Kill Caelestia shell")
+    if "caelestia shell -r -d" in lower_target:
+        return ("custom", "Restart Caelestia shell")
+    if "caelestia clipboard" in lower_target and "send_shortcut" in lower_target:
+        return ("custom", "Clipboard history (auto-paste)")
+    if action_expr.strip() == "hl.dsp.window.drag()":
+        return ("custom", "Drag window (mouse)")
+    if action_expr.strip() == "hl.dsp.window.resize()":
+        return ("custom", "Resize window (mouse)")
+    if action_expr.strip() == "fullscreen_screenshot":
+        return ("custom", "Fullscreen screenshot (game-aware)")
+    if "grim" in lower_target and "slurp" in lower_target:
+        return ("custom", "Regional screenshot to clipboard")
+
+    if comment:
+        return ("custom", comment)
+    return ("custom", summarize_lua_action(action_expr)[2])
+
+
+def _pretty_app_name(app_id: str) -> str:
+    known = {
+        "com.discord.libdiscord": "Discord",
+        "discord": "Discord",
+        "com.obsproject.Studio": "OBS Studio",
+        "obs": "OBS Studio",
+        "gpu-screen-recorder": "GPU Screen Recorder",
+    }
+    if app_id in known:
+        return known[app_id]
+    tail = app_id.split(".")[-1]
+    return tail.replace("-", " ").replace("_", " ").title()
+
+
+def _format_hypr_key_display(raw: str) -> str:
+    tokens = [t.strip() for t in raw.split("+") if t.strip()]
+    out = []
+    for tok in tokens:
+        up = tok.upper()
+        if up in ("SUPER", "MOD4"):
+            out.append("SUPER")
+        elif up in ("CTRL", "CONTROL"):
+            out.append("CTRL")
+        elif up in ("ALT", "MOD1"):
+            out.append("ALT")
+        elif up == "SHIFT":
+            out.append("SHIFT")
+        elif up == "ESCAPE":
+            out.append("Escape")
+        elif up == "PAGEUP":
+            out.append("Page_Up")
+        elif up == "PAGEDOWN":
+            out.append("Page_Down")
+        elif up == "TAB":
+            out.append("Tab")
+        elif up == "UP":
+            out.append("Up")
+        elif up == "DOWN":
+            out.append("Down")
+        elif up == "LEFT":
+            out.append("Left")
+        elif up == "RIGHT":
+            out.append("Right")
+        elif up == "RETURN":
+            out.append("Return")
+        elif up == "SPACE":
+            out.append("Space")
+        elif up == "GRAVE":
+            out.append("grave")
+        elif len(tok) == 1:
+            out.append(tok.upper())
+        else:
+            out.append(tok)
+    return " + ".join(out)
+
+
+def _format_plugin_key_value(binds: List[str]) -> str:
+    parts = []
+    for b in binds:
+        toks = [t.strip().lower().replace("page_up", "pageup").replace("page_down", "pagedown") for t in b.split("+") if t.strip()]
+        if toks:
+            parts.append("+".join(toks))
+    return ", ".join(parts)
+
+
+PLUGIN_KEY_META = {
+    ("gloview", "key_close"): ("GloView: Close Mission Control", "In-overview keybind (plugin.gloview.key_close)"),
+    ("gloview", "key_prev_workspace"): ("GloView: Previous workspace", "In-overview keybind (plugin.gloview.key_prev_workspace)"),
+    ("gloview", "key_next_workspace"): ("GloView: Next workspace", "In-overview keybind (plugin.gloview.key_next_workspace)"),
+}
+
+
+def parse_plugin_key_options(path: str) -> List[Dict[str, Any]]:
+    """Parse key_* options inside hl.config({ plugin = { <name> = { ... } } })."""
+    text = read_text(path)
+    if not text:
+        return []
+
+    items: List[Dict[str, Any]] = []
+    lines = text.splitlines()
+    in_plugin_block = False
+    plugin_depth = 0
+    current_plugin = ""
+    current_plugin_depth = 0
+    brace_depth = 0
+
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("--"):
+            continue
+
+        # Remove trailing inline comments when counting braces
+        code = re.sub(r"--.*$", "", line)
+
+        if not in_plugin_block:
+            if re.search(r"\bplugin\s*=\s*\{", code):
+                in_plugin_block = True
+                plugin_depth = brace_depth + 1
+        elif not current_plugin:
+            m_pl = re.match(r"^\s*([A-Za-z0-9_]+)\s*=\s*\{", code)
+            if m_pl and brace_depth == plugin_depth:
+                current_plugin = m_pl.group(1)
+                current_plugin_depth = brace_depth + 1
+        else:
+            if brace_depth == current_plugin_depth:
+                m_kv = re.match(r'^\s*(key_[A-Za-z0-9_]+)\s*=\s*(["\'])(.*?)\2', code)
+                if m_kv:
+                    opt_key = m_kv.group(1)
+                    raw_val = m_kv.group(3)
+                    binds = [_format_hypr_key_display(p.strip()) for p in raw_val.split(",") if p.strip()]
+                    default_title = f"{current_plugin.title()}: {opt_key.replace('key_', '').replace('_', ' ').title()}"
+                    default_desc = f"In-plugin keybind (plugin.{current_plugin}.{opt_key})"
+                    title, desc = PLUGIN_KEY_META.get((current_plugin.lower(), opt_key), (default_title, default_desc))
+                    items.append(
+                        {
+                            "id": f"plugin:{current_plugin}:{opt_key}",
+                            "kind": "plugin_opt",
+                            "pluginName": current_plugin,
+                            "optionKey": opt_key,
+                            "section": "universal",
+                            "source": "hypr-user",
+                            "sourceFile": os.path.basename(os.path.realpath(path)),
+                            "lineNumber": idx + 1,
+                            "title": title,
+                            "description": desc,
+                            "binds": binds,
+                            "defaultBinds": list(binds),
+                            "isModified": True,
+                            "isModOnly": False,
+                        }
+                    )
+
+        brace_depth += code.count("{") - code.count("}")
+        if current_plugin and brace_depth < current_plugin_depth:
+            current_plugin = ""
+        if in_plugin_block and brace_depth < plugin_depth:
+            in_plugin_block = False
+
+    return items
+
+
+def parse_live_app_global_shortcuts(existing_universal_items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Query live Wayland global shortcuts registered by apps via hyprctl globalshortcuts."""
+    try:
+        res = subprocess.run(
+            ["hyprctl", "globalshortcuts"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=2,
+        )
+        if res.returncode != 0:
+            return []
+    except Exception:
+        return []
+
+    bound_globals = {
+        it.get("actionTarget", ""): it
+        for it in existing_universal_items
+        if it.get("actionType") == "global" and it.get("actionTarget")
+    }
+
+    items: List[Dict[str, Any]] = []
+    for line in res.stdout.splitlines():
+        line = line.strip()
+        if not line or "->" not in line:
+            continue
+        full_id, desc = line.split("->", 1)
+        full_id = full_id.strip()
+        desc = desc.strip()
+        if not full_id or full_id.startswith("caelestia:"):
+            continue
+        if ":" not in full_id:
+            continue
+        app_id, shortcut_id = full_id.split(":", 1)
+        app_name = _pretty_app_name(app_id)
+
+        if full_id in bound_globals:
+            existing = bound_globals[full_id]
+            existing["title"] = f"{app_name}: {desc}"
+            existing["description"] = f"Bound Wayland global shortcut ({full_id})"
+            continue
+
+        suggested = _format_hypr_key_display(shortcut_id) if re.match(r"^[A-Za-z0-9_+:-]+$", shortcut_id) else shortcut_id
+        items.append(
+            {
+                "id": f"appglobal:{full_id}",
+                "kind": "app_global",
+                "globalId": full_id,
+                "appId": app_id,
+                "appName": app_name,
+                "actionType": "global",
+                "actionTarget": full_id,
+                "section": "universal",
+                "source": "portal",
+                "sourceFile": "Global Portal",
+                "title": f"{app_name}: {desc}",
+                "description": f"Wayland global shortcut ({full_id}) — click edit to bind universally in Hyprland",
+                "binds": [suggested] if suggested else [],
+                "defaultBinds": [suggested] if suggested else [],
+                "boundInHyprland": False,
+                "isModified": False,
+                "isModOnly": False,
+            }
+        )
+
+    return items
+
+
+def parse_custom_lua_binds(
+    path: str, source_tag: str
+) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]], set]:
     """
-    Parse all hl.bind(...) lines from hypr-user.lua or hypr-host.lua.
+    Parse all single-line hl.bind(...) lines and hl.unbind(...) calls from hypr-user.lua or hypr-host.lua.
+    Skips non-keyboard switch: binds and multi-line function() closures.
     Also extracts any tagged builtin overrides: -- [builtin:<id>]
     """
     text = read_text(path)
     if not text:
-        return [], {}
+        return [], {}, set()
 
     lines = text.splitlines()
     items: List[Dict[str, Any]] = []
     builtin_overrides: Dict[str, Dict[str, Any]] = {}
+    unbound_keys = set()
 
     for idx, line in enumerate(lines):
         stripped = line.strip()
+        m_unbind = re.match(r'^hl\.unbind\(\s*(["\'])(.+?)\1\s*\)$', stripped)
+        if m_unbind:
+            unbound_keys.add(normalise_hypr_bind(m_unbind.group(2)))
+            continue
+
         if not stripped.startswith("hl.bind(") or not stripped.endswith(")"):
+            continue
+        if not _balanced_parens(stripped):
             continue
         inner = stripped[len("hl.bind(") : -1].strip()
         parts = split_top_level_args(inner)
@@ -465,6 +798,9 @@ def parse_custom_lua_binds(path: str, source_tag: str) -> Tuple[List[Dict[str, A
         else:
             key_combo = key_raw
 
+        if key_combo.lower().startswith("switch:"):
+            continue
+
         action_expr = parts[1].strip()
         flags_expr = parts[2].strip() if len(parts) >= 3 else ""
 
@@ -477,7 +813,6 @@ def parse_custom_lua_binds(path: str, source_tag: str) -> Tuple[List[Dict[str, A
             prev = lines[lookback].strip()
             if prev.startswith("--"):
                 c_text = prev.lstrip("-").strip()
-                # Skip section divider lines like "-- macOS-style extras ---"
                 if c_text and not c_text.endswith("---"):
                     m_bi = re.match(r"^\[builtin:([a-zA-Z0-9_:-]+)\]\s*(.*)$", c_text)
                     if m_bi:
@@ -492,11 +827,12 @@ def parse_custom_lua_binds(path: str, source_tag: str) -> Tuple[List[Dict[str, A
 
         comment = " ".join(comment_lines).strip()
         action_type, action_target, action_summary = summarize_lua_action(action_expr)
-        title = comment if comment else action_summary
+        section_id, title = _classify_custom_bind(key_combo, action_type, action_target, action_expr, comment)
 
         entry = {
             "id": f"{source_tag}:{idx + 1}",
             "kind": "custom",
+            "section": section_id,
             "source": source_tag,  # "hypr-user" or "hypr-host"
             "sourceFile": os.path.basename(os.path.realpath(path)),
             "lineNumber": idx + 1,
@@ -518,21 +854,30 @@ def parse_custom_lua_binds(path: str, source_tag: str) -> Tuple[List[Dict[str, A
         else:
             items.append(entry)
 
-    return items, builtin_overrides
+    return items, builtin_overrides, unbound_keys
 
 
-def parse_keyd_conf(path: str) -> Tuple[List[Dict[str, Any]], List[str]]:
+def parse_keyd_conf(path: str) -> Tuple[List[Dict[str, Any]], List[str], List[str], List[str], Dict[str, str]]:
     """
-    Parse keyd default.conf into items and return (items, meta_intercepted_letters).
+    Parse keyd default.conf into items and return
+    (items, meta_intercepted_letters, win_ctrl_meta_keys, win_ctrl_meta_alt_keys, tap_key_hints).
     """
     text = read_text(path)
     if not text:
-        return [], []
+        return [], [], [], [], {}
 
     lines = text.splitlines()
     current_section = ""
     items: List[Dict[str, Any]] = []
     meta_letters: List[str] = []
+    win_ctrl_meta_keys: List[str] = []
+    win_ctrl_meta_alt_keys: List[str] = []
+    tap_key_hints: Dict[str, str] = {}
+    phys_key_names = {
+        "leftmeta": "Left Win (Super)",
+        "leftcontrol": "Left Ctrl (Cmd)",
+        "leftalt": "Left Alt (Opt)",
+    }
 
     for idx, line in enumerate(lines):
         stripped = line.strip()
@@ -543,7 +888,7 @@ def parse_keyd_conf(path: str) -> Tuple[List[Dict[str, Any]], List[str]]:
             current_section = m_sec.group(1).strip()
             continue
 
-        if current_section in ("", "ids"):
+        if current_section in ("", "ids", "global"):
             continue
 
         m_kv = re.match(r"^([^=]+?)\s*=\s*(.+)$", stripped)
@@ -553,8 +898,18 @@ def parse_keyd_conf(path: str) -> Tuple[List[Dict[str, Any]], List[str]]:
         lhs = m_kv.group(1).strip()
         rhs = m_kv.group(2).strip()
 
-        if current_section == "meta" and len(lhs) == 1 and lhs.isalpha():
+        if current_section == "main":
+            m_ov = re.match(r"^overload\(\s*[^,]+?\s*,\s*([^)]+?)\s*\)$", rhs)
+            if m_ov:
+                tap_key = m_ov.group(1).strip().lower()
+                phys_name = phys_key_names.get(lhs.lower(), lhs)
+                tap_key_hints[tap_key] = f"Tap {phys_name}"
+        elif current_section == "meta" and len(lhs) == 1 and lhs.isalpha():
             meta_letters.append(lhs.lower())
+        elif current_section == "win_ctrl:C" and len(lhs) == 1 and lhs.isalpha() and rhs.lower() == f"m-{lhs.lower()}":
+            win_ctrl_meta_keys.append(lhs.lower())
+        elif current_section == "win_ctrl+opt_layer" and len(lhs) == 1 and lhs.isalpha() and rhs.lower() == f"m-a-{lhs.lower()}":
+            win_ctrl_meta_alt_keys.append(lhs.lower())
 
         # Look for preceding comment
         comment = ""
@@ -587,7 +942,7 @@ def parse_keyd_conf(path: str) -> Tuple[List[Dict[str, Any]], List[str]]:
             }
         )
 
-    return items, sorted(set(meta_letters))
+    return items, sorted(set(meta_letters)), sorted(set(win_ctrl_meta_keys)), sorted(set(win_ctrl_meta_alt_keys)), tap_key_hints
 
 
 def format_keyd_lhs_badge(section: str, lhs: str) -> str:
@@ -610,8 +965,16 @@ def describe_keyd_entry(section: str, lhs: str, rhs: str, comment: str) -> Tuple
     if section == "main":
         if lhs == "leftcontrol" and rhs == "layer(meta)":
             return ("Physical Left Ctrl → macOS Command (meta) layer", "Acts as Super for WM binds, or translates Cmd+<letter> to Ctrl+<letter> for apps")
-        if lhs == "leftmeta" and rhs == "layer(win_ctrl)":
-            return ("Physical Left Win → Control (win_ctrl) layer", "Acts as standard Control key for apps & terminals (except Win+V for clipboard)")
+        if lhs == "leftmeta":
+            m_ov = re.match(r"^overload\(\s*win_ctrl\s*,\s*([^)]+?)\s*\)$", rhs)
+            if m_ov:
+                tap = m_ov.group(1).strip().upper()
+                return (
+                    f"Physical Left Win → Control (hold) / {tap} (tap)",
+                    f"Acts as Control while held (except Win+C/G/V/Left/Right); tapping emits {tap} to open the launcher",
+                )
+            if rhs == "layer(win_ctrl)":
+                return ("Physical Left Win → Control (win_ctrl) layer", "Acts as standard Control key for apps & terminals (except Win+V for clipboard)")
         if lhs == "leftalt" and rhs == "layer(opt_layer)":
             return ("Physical Left Alt → macOS Option (opt_layer)", "Enables Option+Arrow/Backspace/Delete word navigation")
         if "f23" in lhs.lower():
@@ -627,7 +990,7 @@ def describe_keyd_entry(section: str, lhs: str, rhs: str, comment: str) -> Tuple
     if section.startswith("win_ctrl"):
         return (
             f"Win-Control override: {lhs.upper()} → {rhs}",
-            f"In [{section}]: pressing {format_keyd_lhs_badge(section, lhs)} sends {rhs} (passes Super+V to Hyprland)",
+            f"In [{section}]: pressing {format_keyd_lhs_badge(section, lhs)} sends {rhs}",
         )
 
     if section == "meta":
@@ -669,15 +1032,37 @@ def normalise_hypr_bind(bind_str: str) -> Tuple[Tuple[str, ...], str]:
     return (tuple(sorted(set(mods))), key_part)
 
 
-def compute_physical_hint(binds: List[str], is_mod_only: bool = False) -> str:
+def compute_physical_hint(
+    binds: List[str],
+    is_mod_only: bool = False,
+    win_ctrl_meta_keys: Optional[set] = None,
+    win_ctrl_meta_alt_keys: Optional[set] = None,
+    tap_key_hints: Optional[Dict[str, str]] = None,
+) -> str:
     """
     Given Hyprland bind strings, explain what physical keys to press under the active keyd layout.
     Physical Left Ctrl = SUPER, Physical Left Win = CTRL, Physical Left Alt = ALT.
     """
     if not binds:
         return "Unbound"
+    wc_meta = win_ctrl_meta_keys or set()
+    wc_meta_alt = win_ctrl_meta_alt_keys or set()
+    tap_hints = tap_key_hints or {}
     hints = []
     for b in binds:
+        mods, key = normalise_hypr_bind(b)
+        if not is_mod_only and not mods and key in tap_hints:
+            hints.append(tap_hints[key])
+            continue
+        if not is_mod_only and mods == ("SUPER",) and len(key) == 1 and key in wc_meta:
+            hints.append(f"Left Win (Super) + {key.upper()}")
+            continue
+        if not is_mod_only and mods == ("ALT", "SUPER") and len(key) == 1 and key in wc_meta_alt:
+            hints.append(f"Left Win (Super) + Left Alt (Opt) + {key.upper()}")
+            continue
+        if key == "code:201":
+            hints.append("Copilot Key (F23)")
+            continue
         tokens = [t.strip() for t in b.split("+") if t.strip()]
         phys = []
         for tok in tokens:
@@ -698,20 +1083,28 @@ def compute_physical_hint(binds: List[str], is_mod_only: bool = False) -> str:
                 phys.append(tok)
         if is_mod_only:
             phys.append("1–0")
-        # Deduplicate "Left Ctrl (Cmd) + Tap Left Ctrl"
         if phys == ["Left Ctrl (Cmd)", "Tap Left Ctrl"]:
-            hints.append("Tap Left Ctrl (Cmd)")
+            hint = "Tap Left Ctrl (Cmd)"
         else:
-            hints.append(" + ".join(phys))
+            hint = " + ".join(phys)
+        if not is_mod_only and mods == ("CTRL", "SUPER") and key == "page_up":
+            hint += " (or Left Win + Left)"
+        elif not is_mod_only and mods == ("CTRL", "SUPER") and key == "page_down":
+            hint += " (or Left Win + Right)"
+        hints.append(hint)
     return " / ".join(hints)
 
 
 def load_all() -> Dict[str, Any]:
     base_vars = parse_lua_kb_vars(read_text(HYPR_BASE_VARS))
     user_vars = parse_lua_kb_vars(read_text(HYPR_VARS_LINK))
-    custom_user_items, builtin_overrides = parse_custom_lua_binds(HYPR_USER_LINK, "hypr-user")
-    custom_host_items, _ = parse_custom_lua_binds(HYPR_HOST_LINK, "hypr-host")
-    keyd_items, meta_letters = parse_keyd_conf(KEYD_DOTFILES)
+    custom_user_items, builtin_overrides, unbound_user = parse_custom_lua_binds(HYPR_USER_LINK, "hypr-user")
+    custom_host_items, _, unbound_host = parse_custom_lua_binds(HYPR_HOST_LINK, "hypr-host")
+    unbound_keys = unbound_user | unbound_host
+    plugin_items = parse_plugin_key_options(HYPR_USER_LINK)
+    keyd_items, meta_letters, win_ctrl_meta_keys, win_ctrl_meta_alt_keys, tap_key_hints = parse_keyd_conf(KEYD_DOTFILES)
+    wc_meta_set = set(win_ctrl_meta_keys)
+    wc_meta_alt_set = set(win_ctrl_meta_alt_keys)
 
     keyd_etc_text = read_text(KEYD_ETC)
     keyd_dot_text = read_text(KEYD_DOTFILES)
@@ -746,7 +1139,7 @@ def load_all() -> Dict[str, Any]:
             "description": desc,
             "binds": current_binds,
             "defaultBinds": default_binds,
-            "physicalHint": compute_physical_hint(current_binds, is_mod_only),
+            "physicalHint": compute_physical_hint(current_binds, is_mod_only, wc_meta_set, wc_meta_alt_set, tap_key_hints),
             "isModified": is_modified,
             "isModOnly": is_mod_only,
             "conflicts": [],
@@ -770,18 +1163,31 @@ def load_all() -> Dict[str, Any]:
             "binds": current_binds,
             "defaultBinds": b["defaultBinds"],
             "actionExpr": b["actionExpr"],
-            "physicalHint": compute_physical_hint(current_binds, False),
+            "physicalHint": compute_physical_hint(current_binds, False, wc_meta_set, wc_meta_alt_set, tap_key_hints),
             "isModified": is_modified,
             "isModOnly": False,
             "conflicts": [],
         }
         sections_map[b["section"]]["items"].append(item)
 
-    # 3. Populate custom & host binds
+    # 3. Populate universal / plugin / custom & host binds
     for c_item in custom_user_items + custom_host_items:
-        c_item["physicalHint"] = compute_physical_hint(c_item["binds"], False)
+        c_item["physicalHint"] = compute_physical_hint(c_item["binds"], False, wc_meta_set, wc_meta_alt_set, tap_key_hints)
         c_item["conflicts"] = []
-        sections_map["custom"]["items"].append(c_item)
+        target_sec = c_item.get("section", "custom")
+        sections_map[target_sec]["items"].append(c_item)
+
+    for p_item in plugin_items:
+        p_item["physicalHint"] = compute_physical_hint(p_item["binds"], False, wc_meta_set, wc_meta_alt_set, tap_key_hints)
+        p_item["conflicts"] = []
+        sections_map["universal"]["items"].append(p_item)
+
+    # Add live Wayland app global shortcuts (e.g. Discord Soundboard)
+    app_global_items = parse_live_app_global_shortcuts(sections_map["universal"]["items"])
+    for g_item in app_global_items:
+        g_item["physicalHint"] = compute_physical_hint(g_item["binds"], False, wc_meta_set, wc_meta_alt_set, tap_key_hints)
+        g_item["conflicts"] = []
+        sections_map["universal"]["items"].append(g_item)
 
     # 4. Populate keyd items
     for k_item in keyd_items:
@@ -789,7 +1195,7 @@ def load_all() -> Dict[str, Any]:
         k_item["conflicts"] = []
         sections_map["keyd"]["items"].append(k_item)
 
-    # 5. Detect conflicts across all Hyprland items (duplicate binds & keyd [meta] interceptions)
+    # 5. Detect conflicts across Hyprland items (skip unbound overrides, plugin-scoped keys, unbound portal items)
     bind_owners: Dict[Tuple[Tuple[str, ...], str], List[Tuple[str, Dict[str, Any]]]] = {}
     meta_set = set(meta_letters)
 
@@ -797,16 +1203,21 @@ def load_all() -> Dict[str, Any]:
         if sec_id == "keyd":
             continue
         for item in sec["items"]:
+            if item.get("kind") in ("plugin_opt", "app_global"):
+                continue
             for b_str in item["binds"]:
                 mods, key = normalise_hypr_bind(b_str)
+                # If a default/var bind was explicitly hl.unbind()'d in hypr-user/host, skip conflict check
+                if item.get("kind") == "var" and (mods, key) in unbound_keys:
+                    continue
                 if item.get("isModOnly"):
                     norm_key = (mods, "<0-9>")
                 else:
                     norm_key = (mods, key)
                 bind_owners.setdefault(norm_key, []).append((b_str, item))
 
-                # Check if SUPER + <single_letter> is shadowed by keyd [meta]
-                if mods == ("SUPER",) and len(key) == 1 and key in meta_set:
+                # Check if SUPER + <single_letter> is shadowed by keyd [meta] (and NOT intentionally passed via [win_ctrl])
+                if mods == ("SUPER",) and len(key) == 1 and key in meta_set and key not in wc_meta_set:
                     msg = f"Intercepted by keyd [meta]: physical Left Ctrl + {key.upper()} sends Ctrl+{key.upper()} to apps"
                     if msg not in item["conflicts"]:
                         item["conflicts"].append(msg)
@@ -833,6 +1244,7 @@ def load_all() -> Dict[str, Any]:
         "ok": True,
         "sections": [sections_map[s["id"]] for s in SECTIONS_META],
         "metaInterceptedKeys": meta_letters,
+        "winCtrlMetaKeys": win_ctrl_meta_keys,
         "keydInSync": keyd_in_sync,
         "totalShortcuts": total_shortcuts,
         "totalConflicts": total_conflicts,
@@ -961,12 +1373,14 @@ def cmd_update_custom(
     if idx < 0 or idx >= len(lines):
         raise ValueError(f"Line number {line_number} out of range")
 
+    raw_line = lines[idx]
+    indent = raw_line[: len(raw_line) - len(raw_line.lstrip())]
     action_expr = build_lua_action_expr(action_type, action_target)
     escaped_key = key_combo.strip().replace("\\", "\\\\").replace('"', '\\"')
     if flags_expr.strip():
-        new_line = f'hl.bind("{escaped_key}", {action_expr}, {flags_expr.strip()})'
+        new_line = f'{indent}hl.bind("{escaped_key}", {action_expr}, {flags_expr.strip()})'
     else:
-        new_line = f'hl.bind("{escaped_key}", {action_expr})'
+        new_line = f'{indent}hl.bind("{escaped_key}", {action_expr})'
 
     lines[idx] = new_line
 
@@ -974,11 +1388,58 @@ def cmd_update_custom(
     clean_comment = comment.strip()
     if clean_comment:
         if idx > 0 and lines[idx - 1].strip().startswith("--") and not lines[idx - 1].strip().endswith("---"):
-            lines[idx - 1] = f"-- {clean_comment}"
+            lines[idx - 1] = f"{indent}-- {clean_comment}"
         elif idx == 0 or not lines[idx - 1].strip().startswith("hl.bind("):
-            lines.insert(idx, f"-- {clean_comment}")
+            lines.insert(idx, f"{indent}-- {clean_comment}")
 
     write_text(path, "\n".join(lines).rstrip() + "\n")
+    reload_hyprland()
+    return load_all()
+
+
+def cmd_set_plugin_opt(plugin_name: str, option_key: str, binds: List[str]) -> Dict[str, Any]:
+    text = read_text(HYPR_USER_LINK)
+    lines = text.splitlines()
+    new_val = _format_plugin_key_value(binds)
+
+    in_plugin_block = False
+    plugin_depth = 0
+    in_target_plugin = False
+    target_depth = 0
+    brace_depth = 0
+    updated = False
+
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("--"):
+            continue
+        code = re.sub(r"--.*$", "", line)
+
+        if not in_plugin_block:
+            if re.search(r"\bplugin\s*=\s*\{", code):
+                in_plugin_block = True
+                plugin_depth = brace_depth + 1
+        elif not in_target_plugin:
+            if brace_depth == plugin_depth and re.match(rf"^\s*{re.escape(plugin_name)}\s*=\s*\{{", code):
+                in_target_plugin = True
+                target_depth = brace_depth + 1
+        elif brace_depth == target_depth:
+            m_kv = re.match(rf'^(\s*{re.escape(option_key)}\s*=\s*)(["\'])(.*?)\2(.*)$', line)
+            if m_kv:
+                lines[idx] = f'{m_kv.group(1)}"{new_val}"{m_kv.group(4)}'
+                updated = True
+                break
+
+        brace_depth += code.count("{") - code.count("}")
+        if in_target_plugin and brace_depth < target_depth:
+            in_target_plugin = False
+        if in_plugin_block and brace_depth < plugin_depth:
+            in_plugin_block = False
+
+    if not updated:
+        raise ValueError(f"Plugin option plugin.{plugin_name}.{option_key} not found in hypr-user.lua")
+
+    write_text(HYPR_USER_LINK, "\n".join(lines).rstrip() + "\n")
     reload_hyprland()
     return load_all()
 
@@ -1153,6 +1614,13 @@ def main() -> None:
                 action_target=payload["actionTarget"],
                 comment=payload.get("comment", ""),
                 flags_expr=payload.get("flagsExpr", ""),
+            )
+        elif cmd == "set-plugin-opt":
+            payload = json.loads(args[1])
+            out = cmd_set_plugin_opt(
+                plugin_name=payload["plugin"],
+                option_key=payload["optionKey"],
+                binds=payload["binds"],
             )
         elif cmd == "delete-custom":
             payload = json.loads(args[1])

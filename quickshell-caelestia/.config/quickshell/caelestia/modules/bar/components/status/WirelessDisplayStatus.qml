@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Caelestia.Config
+import Caelestia.Scheme
 import qs.components
 import qs.services
 
@@ -12,7 +13,7 @@ MaterialIcon {
 
     animate: true
     text: WirelessDisplay.connected ? "cast_connected" : "cast"
-    color: WirelessDisplay.connected ? Colours.palette.m3primary : root.colour
+    color: WirelessDisplay.connected ? Colours.palette.primary : root.colour
     fill: WirelessDisplay.connected ? 1 : 0
 
     SequentialAnimation on opacity {

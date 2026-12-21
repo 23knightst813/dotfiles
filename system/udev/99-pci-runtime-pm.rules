@@ -1,0 +1,2 @@
+# Enable PCIe runtime power management so Lunar Lake can enter deep Package C-states
+ACTION=="add", SUBSYSTEM=="pci", ATTR{power/control}="auto"

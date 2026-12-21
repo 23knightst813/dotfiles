@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import Caelestia.Config
 import Caelestia.I18n
+import Caelestia.Scheme
 import qs.components
 import qs.components.controls
 import qs.services
@@ -67,8 +68,8 @@ PageBase {
 
         property string icon: ""
         required property string text
-        property color pillColour: Colours.palette.m3surfaceContainerHighest
-        property color textColour: Colours.palette.m3onSurfaceVariant
+        property color pillColour: Colours.palette.surfaceContainerHighest
+        property color textColour: Colours.palette.onSurfaceVariant
 
         implicitWidth: pillRow.implicitWidth + Tokens.padding.medium * 2
         implicitHeight: pillRow.implicitHeight + Tokens.padding.extraSmall * 2
@@ -108,7 +109,7 @@ PageBase {
 
         Layout.fillWidth: true
         implicitHeight: commitLayout.implicitHeight + Tokens.padding.medium * 2
-        color: Colours.tPalette.m3surfaceContainerLow
+        color: Colours.tPalette.surfaceContainerLow
 
         RowLayout {
             id: commitLayout
@@ -122,7 +123,7 @@ PageBase {
 
             MaterialIcon {
                 text: commitCard.gated ? "lock_clock" : "commit"
-                color: commitCard.gated ? Colours.palette.m3outline : Colours.palette.m3primary
+                color: commitCard.gated ? Colours.palette.outline : Colours.palette.primary
                 fontStyle: Tokens.font.icon.small
             }
 
@@ -130,7 +131,7 @@ PageBase {
                 implicitWidth: shaText.implicitWidth + Tokens.padding.small * 2
                 implicitHeight: shaText.implicitHeight + 4
                 radius: Tokens.rounding.extraSmall
-                color: Colours.palette.m3surfaceContainerHighest
+                color: Colours.palette.surfaceContainerHighest
 
                 StyledText {
                     id: shaText
@@ -138,7 +139,7 @@ PageBase {
                     anchors.centerIn: parent
                     text: commitCard.shortHash
                     font: Tokens.font.mono.small
-                    color: Colours.palette.m3onSurfaceVariant
+                    color: Colours.palette.onSurfaceVariant
                 }
             }
 
@@ -147,7 +148,7 @@ PageBase {
                 Layout.minimumWidth: 0
                 text: commitCard.subject
                 font: Tokens.font.body.small
-                color: commitCard.gated ? Colours.palette.m3onSurfaceVariant : Colours.palette.m3onSurface
+                color: commitCard.gated ? Colours.palette.onSurfaceVariant : Colours.palette.onSurface
                 elide: Text.ElideRight
             }
 
@@ -155,7 +156,7 @@ PageBase {
                 visible: commitCard.relTime.length > 0
                 text: commitCard.relTime
                 font: Tokens.font.label.small
-                color: Colours.palette.m3outline
+                color: Colours.palette.outline
             }
         }
     }
@@ -202,12 +203,12 @@ PageBase {
                         radius: Tokens.rounding.full
                         color: {
                             if (Updates.awaitingAuth)
-                                return Colours.palette.m3tertiaryContainer;
+                                return Colours.palette.tertiaryContainer;
                             if (Updates.hasPrecheckConflicts || Updates.lastError.length > 0)
-                                return Colours.palette.m3errorContainer;
+                                return Colours.palette.errorContainer;
                             if (Updates.busy || Updates.componentsWithUpdates > 0)
-                                return Colours.palette.m3primaryContainer;
-                            return Colours.palette.m3secondaryContainer;
+                                return Colours.palette.primaryContainer;
+                            return Colours.palette.secondaryContainer;
                         }
 
                         CircularIndicator {
@@ -215,7 +216,7 @@ PageBase {
                             implicitSize: 28
                             running: Updates.busy && !Updates.awaitingAuth
                             visible: running
-                            fgColour: Colours.palette.m3onPrimaryContainer
+                            fgColour: Colours.palette.onPrimaryContainer
                             bgColour: "transparent"
                         }
 
@@ -235,12 +236,12 @@ PageBase {
                             }
                             color: {
                                 if (Updates.awaitingAuth)
-                                    return Colours.palette.m3onTertiaryContainer;
+                                    return Colours.palette.onTertiaryContainer;
                                 if (Updates.hasPrecheckConflicts || Updates.lastError.length > 0)
-                                    return Colours.palette.m3onErrorContainer;
+                                    return Colours.palette.onErrorContainer;
                                 if (Updates.componentsWithUpdates > 0)
-                                    return Colours.palette.m3onPrimaryContainer;
-                                return Colours.palette.m3onSecondaryContainer;
+                                    return Colours.palette.onPrimaryContainer;
+                                return Colours.palette.onSecondaryContainer;
                             }
                         }
                     }
@@ -272,7 +273,7 @@ PageBase {
                         StyledText {
                             Layout.fillWidth: true
                             font: Tokens.font.body.small
-                            color: Colours.palette.m3onSurfaceVariant
+                            color: Colours.palette.onSurfaceVariant
                             elide: Text.ElideRight
                             text: {
                                 if (Updates.updating)
@@ -337,7 +338,7 @@ PageBase {
             Layout.fillWidth: true
             first: false
             last: !Updates.shellRestartRequired && !Updates.rebootRecommended && Updates.lastConflicts.length === 0 && Updates.lastError.length === 0
-            color: Colours.palette.m3tertiaryContainer
+            color: Colours.palette.tertiaryContainer
             implicitHeight: authRow.implicitHeight + Tokens.padding.medium * 2
 
             RowLayout {
@@ -353,7 +354,7 @@ PageBase {
                 MaterialIcon {
                     text: "fingerprint"
                     fill: 1
-                    color: Colours.palette.m3onTertiaryContainer
+                    color: Colours.palette.onTertiaryContainer
                     fontStyle: Tokens.font.icon.medium
                 }
 
@@ -361,7 +362,7 @@ PageBase {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     font: Tokens.font.body.small
-                    color: Colours.palette.m3onTertiaryContainer
+                    color: Colours.palette.onTertiaryContainer
                     text: Tr.tr("Waiting for PAM fingerprint approval (sudo). Need to type a password instead? Click 'Open in foot'.")
                 }
             }
@@ -373,7 +374,7 @@ PageBase {
             Layout.fillWidth: true
             first: false
             last: !Updates.rebootRecommended && Updates.lastConflicts.length === 0 && Updates.lastError.length === 0
-            color: Colours.palette.m3primaryContainer
+            color: Colours.palette.primaryContainer
             implicitHeight: restartRow.implicitHeight + Tokens.padding.medium * 2
 
             RowLayout {
@@ -389,7 +390,7 @@ PageBase {
                 MaterialIcon {
                     text: "restart_alt"
                     fill: 1
-                    color: Colours.palette.m3onPrimaryContainer
+                    color: Colours.palette.onPrimaryContainer
                     fontStyle: Tokens.font.icon.medium
                 }
 
@@ -400,7 +401,7 @@ PageBase {
                     StyledText {
                         Layout.fillWidth: true
                         font: Tokens.font.body.medium
-                        color: Colours.palette.m3onPrimaryContainer
+                        color: Colours.palette.onPrimaryContainer
                         text: Tr.tr("Caelestia Shell restart required")
                     }
 
@@ -408,7 +409,7 @@ PageBase {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         font: Tokens.font.label.small
-                        color: Colours.palette.m3onPrimaryContainer
+                        color: Colours.palette.onPrimaryContainer
                         text: Tr.tr("New C++ QML plugins and merged QML files are installed and ready to load.")
                     }
                 }
@@ -429,7 +430,7 @@ PageBase {
             Layout.fillWidth: true
             first: false
             last: Updates.lastConflicts.length === 0 && Updates.lastError.length === 0
-            color: Colours.palette.m3secondaryContainer
+            color: Colours.palette.secondaryContainer
             implicitHeight: rebootRow.implicitHeight + Tokens.padding.medium * 2
 
             RowLayout {
@@ -444,7 +445,7 @@ PageBase {
 
                 MaterialIcon {
                     text: "power_settings_new"
-                    color: Colours.palette.m3onSecondaryContainer
+                    color: Colours.palette.onSecondaryContainer
                     fontStyle: Tokens.font.icon.medium
                 }
 
@@ -452,7 +453,7 @@ PageBase {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     font: Tokens.font.body.small
-                    color: Colours.palette.m3onSecondaryContainer
+                    color: Colours.palette.onSecondaryContainer
                     text: Tr.tr("Kernel package updated — reboot when convenient to run the new kernel.")
                 }
             }
@@ -464,7 +465,7 @@ PageBase {
             Layout.fillWidth: true
             first: false
             last: true
-            color: Colours.palette.m3errorContainer
+            color: Colours.palette.errorContainer
             implicitHeight: errCol.implicitHeight + Tokens.padding.medium * 2
 
             ColumnLayout {
@@ -484,7 +485,7 @@ PageBase {
                     MaterialIcon {
                         text: "shield_locked"
                         fill: 1
-                        color: Colours.palette.m3onErrorContainer
+                        color: Colours.palette.onErrorContainer
                         fontStyle: Tokens.font.icon.medium
                     }
 
@@ -492,7 +493,7 @@ PageBase {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         font: Tokens.font.body.medium
-                        color: Colours.palette.m3onErrorContainer
+                        color: Colours.palette.onErrorContainer
                         text: Updates.lastConflicts.length > 0
                             ? Tr.tr("Update stopped safely to protect your custom files")
                             : Updates.lastError
@@ -502,7 +503,7 @@ PageBase {
                         type: IconButton.Text
                         isRound: true
                         icon: "close"
-                        inactiveOnColour: Colours.palette.m3onErrorContainer
+                        inactiveOnColour: Colours.palette.onErrorContainer
                         onClicked: {
                             Updates.lastError = "";
                             Updates.lastConflicts = [];
@@ -520,7 +521,7 @@ PageBase {
                         Layout.leftMargin: Tokens.padding.extraLarge
                         wrapMode: Text.WordWrap
                         font: Tokens.font.mono.small
-                        color: Colours.palette.m3onErrorContainer
+                        color: Colours.palette.onErrorContainer
                         text: `[${modelData.component}] ${(modelData.files || []).join(", ")}`
                     }
                 }
@@ -544,8 +545,8 @@ PageBase {
             last: !root.protectionExpanded
             implicitHeight: protRow.implicitHeight + Tokens.padding.large * 2
             color: root.protectionExpanded
-                ? Colours.layer(Colours.palette.m3surfaceContainerHigh, 2)
-                : Colours.tPalette.m3surfaceContainer
+                ? Colours.layer(Colours.palette.surfaceContainerHigh, 2)
+                : Colours.tPalette.surfaceContainer
 
             StateLayer {
                 topLeftRadius: protHeader.topLeftRadius
@@ -570,16 +571,16 @@ PageBase {
                     implicitHeight: 38
                     radius: Tokens.rounding.full
                     color: protHeader.allSafe
-                        ? Colours.palette.m3secondaryContainer
-                        : Colours.palette.m3errorContainer
+                        ? Colours.palette.secondaryContainer
+                        : Colours.palette.errorContainer
 
                     MaterialIcon {
                         anchors.centerIn: parent
                         text: protHeader.allSafe ? "verified_user" : "gpp_maybe"
                         fill: 1
                         color: protHeader.allSafe
-                            ? Colours.palette.m3onSecondaryContainer
-                            : Colours.palette.m3onErrorContainer
+                            ? Colours.palette.onSecondaryContainer
+                            : Colours.palette.onErrorContainer
                         fontStyle: Tokens.font.icon.medium
                     }
                 }
@@ -599,7 +600,7 @@ PageBase {
                     StyledText {
                         Layout.fillWidth: true
                         font: Tokens.font.label.small
-                        color: Colours.palette.m3onSurfaceVariant
+                        color: Colours.palette.onSurfaceVariant
                         elide: Text.ElideRight
                         text: Tr.tr("%1/%2 symlinks intact · %3 custom Shell files · %4 snapshots")
                             .arg(Updates.protectionInfo?.healthyCount ?? 0)
@@ -613,16 +614,16 @@ PageBase {
                     icon: protHeader.allSafe ? "shield" : "warning"
                     text: protHeader.allSafe ? Tr.tr("Protected") : Tr.tr("Check needed")
                     pillColour: protHeader.allSafe
-                        ? Colours.palette.m3secondaryContainer
-                        : Colours.palette.m3errorContainer
+                        ? Colours.palette.secondaryContainer
+                        : Colours.palette.errorContainer
                     textColour: protHeader.allSafe
-                        ? Colours.palette.m3onSecondaryContainer
-                        : Colours.palette.m3onErrorContainer
+                        ? Colours.palette.onSecondaryContainer
+                        : Colours.palette.onErrorContainer
                 }
 
                 MaterialIcon {
                     text: "expand_more"
-                    color: Colours.palette.m3onSurfaceVariant
+                    color: Colours.palette.onSurfaceVariant
                     fontStyle: Tokens.font.icon.medium
                     rotation: root.protectionExpanded ? 180 : 0
 
@@ -654,7 +655,7 @@ PageBase {
                     first: false
                     last: totalBkp === 0 && index === totalChk - 1
                     implicitHeight: chkLayout.implicitHeight + Tokens.padding.small * 2
-                    color: Colours.tPalette.m3surfaceContainerLow
+                    color: Colours.tPalette.surfaceContainerLow
 
                     RowLayout {
                         id: chkLayout
@@ -669,7 +670,7 @@ PageBase {
                         MaterialIcon {
                             text: chkItem.modelData.ok ? "check_circle" : "error"
                             fill: 1
-                            color: chkItem.modelData.ok ? Colours.palette.m3primary : Colours.palette.m3error
+                            color: chkItem.modelData.ok ? Colours.palette.primary : Colours.palette.error
                             fontStyle: Tokens.font.icon.small
                         }
 
@@ -689,7 +690,7 @@ PageBase {
                                 Layout.fillWidth: true
                                 text: `${chkItem.modelData.path} → ${chkItem.modelData.target}`
                                 font: Tokens.font.mono.small
-                                color: Colours.palette.m3outline
+                                color: Colours.palette.outline
                                 elide: Text.ElideMiddle
                             }
                         }
@@ -712,7 +713,7 @@ PageBase {
                     first: false
                     last: index === totalBkp - 1
                     implicitHeight: bkpLayout.implicitHeight + Tokens.padding.small * 2
-                    color: Colours.tPalette.m3surfaceContainerLow
+                    color: Colours.tPalette.surfaceContainerLow
 
                     RowLayout {
                         id: bkpLayout
@@ -726,7 +727,7 @@ PageBase {
 
                         MaterialIcon {
                             text: "inventory_2"
-                            color: Colours.palette.m3tertiary
+                            color: Colours.palette.tertiary
                             fontStyle: Tokens.font.icon.small
                         }
 
@@ -746,7 +747,7 @@ PageBase {
                                 Layout.fillWidth: true
                                 text: Tr.tr("Snapshot %1 · %2").arg(bkpItem.modelData.time).arg(bkpItem.modelData.size)
                                 font: Tokens.font.label.small
-                                color: Colours.palette.m3outline
+                                color: Colours.palette.outline
                             }
                         }
 
@@ -784,8 +785,8 @@ PageBase {
             last: !(root.dotfilesExpanded && hasDetails)
             implicitHeight: dotfilesHeader.implicitHeight + Tokens.padding.large * 2
             color: root.dotfilesExpanded && hasDetails
-                ? Colours.layer(Colours.palette.m3surfaceContainerHigh, 2)
-                : Colours.tPalette.m3surfaceContainer
+                ? Colours.layer(Colours.palette.surfaceContainerHigh, 2)
+                : Colours.tPalette.surfaceContainer
 
             StateLayer {
                 disabled: !dotfilesCard.hasDetails
@@ -811,16 +812,16 @@ PageBase {
                     implicitHeight: 38
                     radius: Tokens.rounding.full
                     color: dotfilesCard.inSync
-                        ? Colours.palette.m3secondaryContainer
-                        : Colours.palette.m3primaryContainer
+                        ? Colours.palette.secondaryContainer
+                        : Colours.palette.primaryContainer
 
                     MaterialIcon {
                         anchors.centerIn: parent
                         text: dotfilesCard.inSync ? "cloud_done" : "cloud_sync"
                         fill: 1
                         color: dotfilesCard.inSync
-                            ? Colours.palette.m3onSecondaryContainer
-                            : Colours.palette.m3onPrimaryContainer
+                            ? Colours.palette.onSecondaryContainer
+                            : Colours.palette.onPrimaryContainer
                         fontStyle: Tokens.font.icon.medium
                     }
                 }
@@ -840,7 +841,7 @@ PageBase {
                     StyledText {
                         Layout.fillWidth: true
                         font: Tokens.font.label.small
-                        color: Colours.palette.m3onSurfaceVariant
+                        color: Colours.palette.onSurfaceVariant
                         elide: Text.ElideRight
                         text: Tr.tr("%1 @ %2 · Commits local edits, rebases cleanly & pushes to GitHub")
                             .arg(Updates.dotfilesInfo?.branch || "main")
@@ -852,32 +853,32 @@ PageBase {
                     visible: dotfilesCard.dirtyCnt > 0
                     icon: "edit_note"
                     text: Tr.tr("%1 uncommitted").arg(dotfilesCard.dirtyCnt)
-                    pillColour: Colours.palette.m3tertiaryContainer
-                    textColour: Colours.palette.m3onTertiaryContainer
+                    pillColour: Colours.palette.tertiaryContainer
+                    textColour: Colours.palette.onTertiaryContainer
                 }
 
                 StatusPill {
                     visible: dotfilesCard.behindCnt > 0
                     icon: "cloud_download"
                     text: Tr.tr("↓ %1 on GitHub").arg(dotfilesCard.behindCnt)
-                    pillColour: Colours.palette.m3secondaryContainer
-                    textColour: Colours.palette.m3onSecondaryContainer
+                    pillColour: Colours.palette.secondaryContainer
+                    textColour: Colours.palette.onSecondaryContainer
                 }
 
                 StatusPill {
                     visible: dotfilesCard.aheadCnt > 0
                     icon: "cloud_upload"
                     text: Tr.tr("↑ %1 unpushed").arg(dotfilesCard.aheadCnt)
-                    pillColour: Colours.palette.m3primaryContainer
-                    textColour: Colours.palette.m3onPrimaryContainer
+                    pillColour: Colours.palette.primaryContainer
+                    textColour: Colours.palette.onPrimaryContainer
                 }
 
                 StatusPill {
                     visible: dotfilesCard.inSync
                     icon: "check"
                     text: Tr.tr("Synced")
-                    pillColour: Colours.palette.m3secondaryContainer
-                    textColour: Colours.palette.m3onSecondaryContainer
+                    pillColour: Colours.palette.secondaryContainer
+                    textColour: Colours.palette.onSecondaryContainer
                 }
 
                 IconTextButton {
@@ -899,7 +900,7 @@ PageBase {
                 MaterialIcon {
                     visible: dotfilesCard.hasDetails
                     text: "expand_more"
-                    color: Colours.palette.m3onSurfaceVariant
+                    color: Colours.palette.onSurfaceVariant
                     fontStyle: Tokens.font.icon.medium
                     rotation: root.dotfilesExpanded ? 180 : 0
 
@@ -922,7 +923,7 @@ PageBase {
                 first: false
                 last: dotfilesCard.remoteList.length === 0 && dotfilesCard.changedList.length === 0
                 implicitHeight: msgRow.implicitHeight + Tokens.padding.medium * 2
-                color: Colours.tPalette.m3surfaceContainerHigh
+                color: Colours.tPalette.surfaceContainerHigh
 
                 RowLayout {
                     id: msgRow
@@ -936,7 +937,7 @@ PageBase {
 
                     MaterialIcon {
                         text: "edit"
-                        color: Colours.palette.m3primary
+                        color: Colours.palette.primary
                         fontStyle: Tokens.font.icon.small
                     }
 
@@ -996,7 +997,7 @@ PageBase {
                     first: false
                     last: !hasMore && index === shownLen - 1
                     implicitHeight: dfFileLayout.implicitHeight + Tokens.padding.extraSmall * 2
-                    color: Colours.tPalette.m3surfaceContainerLow
+                    color: Colours.tPalette.surfaceContainerLow
 
                     RowLayout {
                         id: dfFileLayout
@@ -1011,15 +1012,15 @@ PageBase {
                         StatusPill {
                             text: dfFileRow.modelData.status
                             pillColour: dfFileRow.modelData.status === "A"
-                                ? Colours.palette.m3primaryContainer
+                                ? Colours.palette.primaryContainer
                                 : dfFileRow.modelData.status === "D"
-                                    ? Colours.palette.m3errorContainer
-                                    : Colours.palette.m3secondaryContainer
+                                    ? Colours.palette.errorContainer
+                                    : Colours.palette.secondaryContainer
                             textColour: dfFileRow.modelData.status === "A"
-                                ? Colours.palette.m3onPrimaryContainer
+                                ? Colours.palette.onPrimaryContainer
                                 : dfFileRow.modelData.status === "D"
-                                    ? Colours.palette.m3onErrorContainer
-                                    : Colours.palette.m3onSecondaryContainer
+                                    ? Colours.palette.onErrorContainer
+                                    : Colours.palette.onSecondaryContainer
                         }
 
                         StyledText {
@@ -1038,14 +1039,14 @@ PageBase {
                 first: false
                 last: true
                 implicitHeight: moreFilesText.implicitHeight + Tokens.padding.small * 2
-                color: Colours.tPalette.m3surfaceContainerLow
+                color: Colours.tPalette.surfaceContainerLow
 
                 StyledText {
                     id: moreFilesText
 
                     anchors.centerIn: parent
                     font: Tokens.font.label.small
-                    color: Colours.palette.m3outline
+                    color: Colours.palette.outline
                     text: Tr.tr("+ %1 more changed file(s) in ~/dotfiles").arg(dotfilesCard.changedList.length - 25)
                 }
             }
@@ -1069,8 +1070,8 @@ PageBase {
             last: false
             implicitHeight: voidHeader.implicitHeight + Tokens.padding.large * 2
             color: root.voidExpanded && hasDetails
-                ? Colours.layer(Colours.palette.m3surfaceContainerHigh, 2)
-                : Colours.tPalette.m3surfaceContainer
+                ? Colours.layer(Colours.palette.surfaceContainerHigh, 2)
+                : Colours.tPalette.surfaceContainer
 
             StateLayer {
                 disabled: !voidCard.hasDetails
@@ -1096,16 +1097,16 @@ PageBase {
                     implicitHeight: 38
                     radius: Tokens.rounding.full
                     color: Updates.voidPendingCount > 0
-                        ? Colours.palette.m3primaryContainer
-                        : Colours.palette.m3surfaceContainerHighest
+                        ? Colours.palette.primaryContainer
+                        : Colours.palette.surfaceContainerHighest
 
                     MaterialIcon {
                         anchors.centerIn: parent
                         text: "deployed_code"
                         fill: Updates.voidPendingCount > 0 ? 1 : 0
                         color: Updates.voidPendingCount > 0
-                            ? Colours.palette.m3onPrimaryContainer
-                            : Colours.palette.m3onSurfaceVariant
+                            ? Colours.palette.onPrimaryContainer
+                            : Colours.palette.onSurfaceVariant
                         fontStyle: Tokens.font.icon.medium
                     }
                 }
@@ -1125,7 +1126,7 @@ PageBase {
                     StyledText {
                         Layout.fillWidth: true
                         font: Tokens.font.label.small
-                        color: Colours.palette.m3onSurfaceVariant
+                        color: Colours.palette.onSurfaceVariant
                         elide: Text.ElideRight
                         text: Updates.voidPendingCount > 0
                             ? Tr.tr("%1 package(s) ready · %2 download · preserves /etc configs")
@@ -1136,19 +1137,27 @@ PageBase {
                 }
 
                 StatusPill {
+                    visible: Updates.hyprpmOutdated
+                    icon: "warning"
+                    text: Tr.tr("hyprpm headers outdated")
+                    pillColour: Colours.palette.errorContainer
+                    textColour: Colours.palette.onErrorContainer
+                }
+
+                StatusPill {
                     text: Updates.voidPendingCount > 0
                         ? Tr.tr("%1 pending").arg(Updates.voidPendingCount)
                         : Tr.tr("Up to date")
                     pillColour: Updates.voidPendingCount > 0
-                        ? Colours.palette.m3primaryContainer
-                        : Colours.palette.m3surfaceContainerHighest
+                        ? Colours.palette.primaryContainer
+                        : Colours.palette.surfaceContainerHighest
                     textColour: Updates.voidPendingCount > 0
-                        ? Colours.palette.m3onPrimaryContainer
-                        : Colours.palette.m3onSurfaceVariant
+                        ? Colours.palette.onPrimaryContainer
+                        : Colours.palette.onSurfaceVariant
                 }
 
                 IconTextButton {
-                    visible: Updates.voidPendingCount > 0
+                    visible: Updates.voidPendingCount > 0 || Updates.hyprpmOutdated
                     type: TextButton.Filled
                     isRound: true
                     icon: "download"
@@ -1167,7 +1176,7 @@ PageBase {
                 MaterialIcon {
                     visible: voidCard.hasDetails
                     text: "expand_more"
-                    color: Colours.palette.m3onSurfaceVariant
+                    color: Colours.palette.onSurfaceVariant
                     fontStyle: Tokens.font.icon.medium
                     rotation: root.voidExpanded ? 180 : 0
 
@@ -1187,7 +1196,7 @@ PageBase {
                 visible: (Updates.voidInfo?.repoWarning ?? "").length > 0
                 Layout.fillWidth: true
                 implicitHeight: repoWarnRow.implicitHeight + Tokens.padding.small * 2
-                color: Colours.palette.m3tertiaryContainer
+                color: Colours.palette.tertiaryContainer
 
                 RowLayout {
                     id: repoWarnRow
@@ -1201,7 +1210,7 @@ PageBase {
 
                     MaterialIcon {
                         text: "info"
-                        color: Colours.palette.m3onTertiaryContainer
+                        color: Colours.palette.onTertiaryContainer
                         fontStyle: Tokens.font.icon.small
                     }
 
@@ -1209,7 +1218,7 @@ PageBase {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         font: Tokens.font.label.small
-                        color: Colours.palette.m3onTertiaryContainer
+                        color: Colours.palette.onTertiaryContainer
                         text: Updates.voidInfo?.repoWarning ?? ""
                     }
                 }
@@ -1225,7 +1234,7 @@ PageBase {
 
                     Layout.fillWidth: true
                     implicitHeight: pkgRowLayout.implicitHeight + Tokens.padding.small * 2
-                    color: Colours.tPalette.m3surfaceContainerLow
+                    color: Colours.tPalette.surfaceContainerLow
 
                     RowLayout {
                         id: pkgRowLayout
@@ -1246,7 +1255,7 @@ PageBase {
 
                         StyledText {
                             font: Tokens.font.mono.small
-                            color: Colours.palette.m3onSurfaceVariant
+                            color: Colours.palette.onSurfaceVariant
                             text: pkgRow.modelData.oldVersion
                                 ? `${pkgRow.modelData.oldVersion} → ${pkgRow.modelData.newVersion}`
                                 : pkgRow.modelData.newVersion
@@ -1275,8 +1284,8 @@ PageBase {
             last: false
             implicitHeight: shellHeader.implicitHeight + Tokens.padding.large * 2
             color: root.shellExpanded && hasDetails
-                ? Colours.layer(Colours.palette.m3surfaceContainerHigh, 2)
-                : Colours.tPalette.m3surfaceContainer
+                ? Colours.layer(Colours.palette.surfaceContainerHigh, 2)
+                : Colours.tPalette.surfaceContainer
 
             StateLayer {
                 disabled: !shellCard.hasDetails
@@ -1302,16 +1311,16 @@ PageBase {
                     implicitHeight: 38
                     radius: Tokens.rounding.full
                     color: Updates.shellPendingCount > 0
-                        ? Colours.palette.m3primaryContainer
-                        : Colours.palette.m3surfaceContainerHighest
+                        ? Colours.palette.primaryContainer
+                        : Colours.palette.surfaceContainerHighest
 
                     MaterialIcon {
                         anchors.centerIn: parent
                         text: "widgets"
                         fill: Updates.shellPendingCount > 0 ? 1 : 0
                         color: Updates.shellPendingCount > 0
-                            ? Colours.palette.m3onPrimaryContainer
-                            : Colours.palette.m3onSurfaceVariant
+                            ? Colours.palette.onPrimaryContainer
+                            : Colours.palette.onSurfaceVariant
                         fontStyle: Tokens.font.icon.medium
                     }
                 }
@@ -1331,7 +1340,7 @@ PageBase {
                     StyledText {
                         Layout.fillWidth: true
                         font: Tokens.font.label.small
-                        color: Colours.palette.m3onSurfaceVariant
+                        color: Colours.palette.onSurfaceVariant
                         elide: Text.ElideRight
                         text: Tr.tr("v%1 @ %2 · Hyprland %3 · %4 custom files protected")
                             .arg(Updates.shellInfo?.currentVersion || "…")
@@ -1345,16 +1354,18 @@ PageBase {
                     visible: !shellCard.mergeClean
                     icon: "warning"
                     text: Tr.tr("Merge conflict")
-                    pillColour: Colours.palette.m3errorContainer
-                    textColour: Colours.palette.m3onErrorContainer
+                    pillColour: Colours.palette.errorContainer
+                    textColour: Colours.palette.onErrorContainer
                 }
 
                 StatusPill {
                     visible: shellCard.gatedCnt > 0
                     icon: "lock_clock"
-                    text: Tr.tr("%1 gated (Hyprland 0.57+)").arg(shellCard.gatedCnt)
-                    pillColour: Colours.palette.m3tertiaryContainer
-                    textColour: Colours.palette.m3onTertiaryContainer
+                    text: Tr.tr("%1 gated (Hyprland %2)")
+                        .arg(shellCard.gatedCnt)
+                        .arg(Updates.shellInfo?.gatedRequiredHyprland || "newer")
+                    pillColour: Colours.palette.tertiaryContainer
+                    textColour: Colours.palette.onTertiaryContainer
                 }
 
                 StatusPill {
@@ -1362,11 +1373,11 @@ PageBase {
                         ? Tr.tr("%1 new").arg(Updates.shellPendingCount)
                         : Tr.tr("Up to date")
                     pillColour: Updates.shellPendingCount > 0
-                        ? Colours.palette.m3primaryContainer
-                        : Colours.palette.m3surfaceContainerHighest
+                        ? Colours.palette.primaryContainer
+                        : Colours.palette.surfaceContainerHighest
                     textColour: Updates.shellPendingCount > 0
-                        ? Colours.palette.m3onPrimaryContainer
-                        : Colours.palette.m3onSurfaceVariant
+                        ? Colours.palette.onPrimaryContainer
+                        : Colours.palette.onSurfaceVariant
                 }
 
                 IconTextButton {
@@ -1389,7 +1400,7 @@ PageBase {
                 MaterialIcon {
                     visible: shellCard.hasDetails
                     text: "expand_more"
-                    color: Colours.palette.m3onSurfaceVariant
+                    color: Colours.palette.onSurfaceVariant
                     fontStyle: Tokens.font.icon.medium
                     rotation: root.shellExpanded ? 180 : 0
 
@@ -1422,7 +1433,7 @@ PageBase {
                 visible: (Updates.shellInfo?.gatedCommitsCount ?? 0) > 0
                 Layout.fillWidth: true
                 implicitHeight: gateNotice.implicitHeight + Tokens.padding.medium * 2
-                color: Colours.tPalette.m3surfaceContainerHigh
+                color: Colours.tPalette.surfaceContainerHigh
 
                 RowLayout {
                     id: gateNotice
@@ -1436,7 +1447,7 @@ PageBase {
 
                     MaterialIcon {
                         text: "verified"
-                        color: Colours.palette.m3tertiary
+                        color: Colours.palette.tertiary
                         fontStyle: Tokens.font.icon.small
                     }
 
@@ -1444,7 +1455,7 @@ PageBase {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         font: Tokens.font.label.small
-                        color: Colours.palette.m3onSurfaceVariant
+                        color: Colours.palette.onSurfaceVariant
                         text: Tr.tr("Compatibility gate: %1. These commits unlock automatically once Void updates Hyprland:")
                             .arg(Updates.shellInfo?.gatedReason ?? "")
                     }
@@ -1479,8 +1490,8 @@ PageBase {
             last: false
             implicitHeight: dotsHeader.implicitHeight + Tokens.padding.large * 2
             color: root.dotsExpanded && hasDetails
-                ? Colours.layer(Colours.palette.m3surfaceContainerHigh, 2)
-                : Colours.tPalette.m3surfaceContainer
+                ? Colours.layer(Colours.palette.surfaceContainerHigh, 2)
+                : Colours.tPalette.surfaceContainer
 
             StateLayer {
                 disabled: !dotsCard.hasDetails
@@ -1506,16 +1517,16 @@ PageBase {
                     implicitHeight: 38
                     radius: Tokens.rounding.full
                     color: Updates.dotsPendingCount > 0
-                        ? Colours.palette.m3primaryContainer
-                        : Colours.palette.m3surfaceContainerHighest
+                        ? Colours.palette.primaryContainer
+                        : Colours.palette.surfaceContainerHighest
 
                     MaterialIcon {
                         anchors.centerIn: parent
                         text: "tune"
                         fill: Updates.dotsPendingCount > 0 ? 1 : 0
                         color: Updates.dotsPendingCount > 0
-                            ? Colours.palette.m3onPrimaryContainer
-                            : Colours.palette.m3onSurfaceVariant
+                            ? Colours.palette.onPrimaryContainer
+                            : Colours.palette.onSurfaceVariant
                         fontStyle: Tokens.font.icon.medium
                     }
                 }
@@ -1535,7 +1546,7 @@ PageBase {
                     StyledText {
                         Layout.fillWidth: true
                         font: Tokens.font.label.small
-                        color: Colours.palette.m3onSurfaceVariant
+                        color: Colours.palette.onSurfaceVariant
                         elide: Text.ElideRight
                         text: Tr.tr("%1 @ %2 · Bypasses caelestia install to protect ~/.config")
                             .arg(Updates.dotsInfo?.branch || "main")
@@ -1547,8 +1558,8 @@ PageBase {
                     visible: dotsCard.modFiles.length > 0
                     icon: "edit_note"
                     text: Tr.tr("%1 local edit(s) safe").arg(dotsCard.modFiles.length)
-                    pillColour: Colours.palette.m3secondaryContainer
-                    textColour: Colours.palette.m3onSecondaryContainer
+                    pillColour: Colours.palette.secondaryContainer
+                    textColour: Colours.palette.onSecondaryContainer
                 }
 
                 StatusPill {
@@ -1556,11 +1567,11 @@ PageBase {
                         ? Tr.tr("%1 new").arg(Updates.dotsPendingCount)
                         : Tr.tr("Up to date")
                     pillColour: Updates.dotsPendingCount > 0
-                        ? Colours.palette.m3primaryContainer
-                        : Colours.palette.m3surfaceContainerHighest
+                        ? Colours.palette.primaryContainer
+                        : Colours.palette.surfaceContainerHighest
                     textColour: Updates.dotsPendingCount > 0
-                        ? Colours.palette.m3onPrimaryContainer
-                        : Colours.palette.m3onSurfaceVariant
+                        ? Colours.palette.onPrimaryContainer
+                        : Colours.palette.onSurfaceVariant
                 }
 
                 IconTextButton {
@@ -1583,7 +1594,7 @@ PageBase {
                 MaterialIcon {
                     visible: dotsCard.hasDetails
                     text: "expand_more"
-                    color: Colours.palette.m3onSurfaceVariant
+                    color: Colours.palette.onSurfaceVariant
                     fontStyle: Tokens.font.icon.medium
                     rotation: root.dotsExpanded ? 180 : 0
 
@@ -1609,7 +1620,7 @@ PageBase {
 
                     Layout.fillWidth: true
                     implicitHeight: modRowLayout.implicitHeight + Tokens.padding.small * 2
-                    color: Colours.tPalette.m3surfaceContainerLow
+                    color: Colours.tPalette.surfaceContainerLow
 
                     RowLayout {
                         id: modRowLayout
@@ -1623,7 +1634,7 @@ PageBase {
 
                         MaterialIcon {
                             text: "lock"
-                            color: Colours.palette.m3secondary
+                            color: Colours.palette.secondary
                             fontStyle: Tokens.font.icon.small
                         }
 
@@ -1668,8 +1679,8 @@ PageBase {
             last: !(root.cliExpanded && hasDetails)
             implicitHeight: cliHeader.implicitHeight + Tokens.padding.large * 2
             color: root.cliExpanded && hasDetails
-                ? Colours.layer(Colours.palette.m3surfaceContainerHigh, 2)
-                : Colours.tPalette.m3surfaceContainer
+                ? Colours.layer(Colours.palette.surfaceContainerHigh, 2)
+                : Colours.tPalette.surfaceContainer
 
             StateLayer {
                 disabled: !cliCard.hasDetails
@@ -1695,16 +1706,16 @@ PageBase {
                     implicitHeight: 38
                     radius: Tokens.rounding.full
                     color: Updates.cliPendingCount > 0
-                        ? Colours.palette.m3primaryContainer
-                        : Colours.palette.m3surfaceContainerHighest
+                        ? Colours.palette.primaryContainer
+                        : Colours.palette.surfaceContainerHighest
 
                     MaterialIcon {
                         anchors.centerIn: parent
                         text: "terminal"
                         fill: Updates.cliPendingCount > 0 ? 1 : 0
                         color: Updates.cliPendingCount > 0
-                            ? Colours.palette.m3onPrimaryContainer
-                            : Colours.palette.m3onSurfaceVariant
+                            ? Colours.palette.onPrimaryContainer
+                            : Colours.palette.onSurfaceVariant
                         fontStyle: Tokens.font.icon.medium
                     }
                 }
@@ -1724,7 +1735,7 @@ PageBase {
                     StyledText {
                         Layout.fillWidth: true
                         font: Tokens.font.label.small
-                        color: Colours.palette.m3onSurfaceVariant
+                        color: Colours.palette.onSurfaceVariant
                         elide: Text.ElideRight
                         text: Tr.tr("v%1 · Isolated Python virtualenv")
                             .arg(Updates.cliInfo?.currentVersion || "…")
@@ -1735,8 +1746,8 @@ PageBase {
                     visible: cliCard.gatedCnt > 0
                     icon: "lock_clock"
                     text: Tr.tr("%1 gated (C++ rewrite)").arg(cliCard.gatedCnt)
-                    pillColour: Colours.palette.m3tertiaryContainer
-                    textColour: Colours.palette.m3onTertiaryContainer
+                    pillColour: Colours.palette.tertiaryContainer
+                    textColour: Colours.palette.onTertiaryContainer
                 }
 
                 StatusPill {
@@ -1744,11 +1755,11 @@ PageBase {
                         ? Tr.tr("%1 new").arg(Updates.cliPendingCount)
                         : Tr.tr("Up to date")
                     pillColour: Updates.cliPendingCount > 0
-                        ? Colours.palette.m3primaryContainer
-                        : Colours.palette.m3surfaceContainerHighest
+                        ? Colours.palette.primaryContainer
+                        : Colours.palette.surfaceContainerHighest
                     textColour: Updates.cliPendingCount > 0
-                        ? Colours.palette.m3onPrimaryContainer
-                        : Colours.palette.m3onSurfaceVariant
+                        ? Colours.palette.onPrimaryContainer
+                        : Colours.palette.onSurfaceVariant
                 }
 
                 IconTextButton {
@@ -1771,7 +1782,7 @@ PageBase {
                 MaterialIcon {
                     visible: cliCard.hasDetails
                     text: "expand_more"
-                    color: Colours.palette.m3onSurfaceVariant
+                    color: Colours.palette.onSurfaceVariant
                     fontStyle: Tokens.font.icon.medium
                     rotation: root.cliExpanded ? 180 : 0
 
@@ -1806,7 +1817,7 @@ PageBase {
                 visible: cliCard.gatedCnt > 0
                 Layout.fillWidth: true
                 implicitHeight: cliGateNotice.implicitHeight + Tokens.padding.medium * 2
-                color: Colours.tPalette.m3surfaceContainerHigh
+                color: Colours.tPalette.surfaceContainerHigh
 
                 RowLayout {
                     id: cliGateNotice
@@ -1820,7 +1831,7 @@ PageBase {
 
                     MaterialIcon {
                         text: "verified"
-                        color: Colours.palette.m3tertiary
+                        color: Colours.palette.tertiary
                         fontStyle: Tokens.font.icon.small
                     }
 
@@ -1828,7 +1839,7 @@ PageBase {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
                         font: Tokens.font.label.small
-                        color: Colours.palette.m3onSurfaceVariant
+                        color: Colours.palette.onSurfaceVariant
                         text: Tr.tr("Compatibility gate: %1. Kept on the last Python CLI release until Shell & Hyprland migrate to caelestia-lib:")
                             .arg(Updates.cliInfo?.gatedReason ?? "")
                     }
@@ -1868,7 +1879,7 @@ PageBase {
             first: true
             last: false
             implicitHeight: appsSummaryLayout.implicitHeight + Tokens.padding.large * 2
-            color: Colours.tPalette.m3surfaceContainer
+            color: Colours.tPalette.surfaceContainer
 
             RowLayout {
                 id: appsSummaryLayout
@@ -1885,16 +1896,16 @@ PageBase {
                     implicitHeight: 38
                     radius: Tokens.rounding.full
                     color: Updates.appsPendingCount > 0
-                        ? Colours.palette.m3primaryContainer
-                        : Colours.palette.m3surfaceContainerHighest
+                        ? Colours.palette.primaryContainer
+                        : Colours.palette.surfaceContainerHighest
 
                     MaterialIcon {
                         anchors.centerIn: parent
                         text: "install_desktop"
                         fill: Updates.appsPendingCount > 0 ? 1 : 0
                         color: Updates.appsPendingCount > 0
-                            ? Colours.palette.m3onPrimaryContainer
-                            : Colours.palette.m3onSurfaceVariant
+                            ? Colours.palette.onPrimaryContainer
+                            : Colours.palette.onSurfaceVariant
                         fontStyle: Tokens.font.icon.medium
                     }
                 }
@@ -1914,7 +1925,7 @@ PageBase {
                     StyledText {
                         Layout.fillWidth: true
                         font: Tokens.font.label.small
-                        color: Colours.palette.m3onSurfaceVariant
+                        color: Colours.palette.onSurfaceVariant
                         elide: Text.ElideRight
                         text: appsSummaryCard.hasAnyManager
                             ? Tr.tr("%1 AppMan · %2 Flatpak · %3 pending")
@@ -1930,11 +1941,11 @@ PageBase {
                         ? Tr.tr("%1 pending").arg(Updates.appsPendingCount)
                         : Tr.tr("Up to date")
                     pillColour: Updates.appsPendingCount > 0
-                        ? Colours.palette.m3primaryContainer
-                        : Colours.palette.m3surfaceContainerHighest
+                        ? Colours.palette.primaryContainer
+                        : Colours.palette.surfaceContainerHighest
                     textColour: Updates.appsPendingCount > 0
-                        ? Colours.palette.m3onPrimaryContainer
-                        : Colours.palette.m3onSurfaceVariant
+                        ? Colours.palette.onPrimaryContainer
+                        : Colours.palette.onSurfaceVariant
                 }
 
                 IconTextButton {
@@ -1968,8 +1979,8 @@ PageBase {
             last: false
             implicitHeight: appsPendingHeader.implicitHeight + Tokens.padding.medium * 2
             color: root.appsPendingExpanded && hasDetails
-                ? Colours.layer(Colours.palette.m3surfaceContainerHigh, 2)
-                : Colours.tPalette.m3surfaceContainer
+                ? Colours.layer(Colours.palette.surfaceContainerHigh, 2)
+                : Colours.tPalette.surfaceContainer
 
             StateLayer {
                 disabled: !appsPendingCard.hasDetails
@@ -1992,7 +2003,7 @@ PageBase {
 
                 MaterialIcon {
                     text: "upcoming"
-                    color: appsPendingCard.hasDetails ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
+                    color: appsPendingCard.hasDetails ? Colours.palette.primary : Colours.palette.onSurfaceVariant
                     fontStyle: Tokens.font.icon.medium
                 }
 
@@ -2008,17 +2019,17 @@ PageBase {
                         ? Tr.tr("%1 ready").arg(appsPendingCard.items.length)
                         : Tr.tr("None")
                     pillColour: appsPendingCard.items.length > 0
-                        ? Colours.palette.m3primaryContainer
-                        : Colours.palette.m3surfaceContainerHighest
+                        ? Colours.palette.primaryContainer
+                        : Colours.palette.surfaceContainerHighest
                     textColour: appsPendingCard.items.length > 0
-                        ? Colours.palette.m3onPrimaryContainer
-                        : Colours.palette.m3onSurfaceVariant
+                        ? Colours.palette.onPrimaryContainer
+                        : Colours.palette.onSurfaceVariant
                 }
 
                 MaterialIcon {
                     visible: appsPendingCard.hasDetails
                     text: "expand_more"
-                    color: Colours.palette.m3onSurfaceVariant
+                    color: Colours.palette.onSurfaceVariant
                     fontStyle: Tokens.font.icon.medium
                     rotation: root.appsPendingExpanded ? 180 : 0
 
@@ -2044,7 +2055,7 @@ PageBase {
 
                     Layout.fillWidth: true
                     implicitHeight: pendingAppLayout.implicitHeight + Tokens.padding.small * 2
-                    color: Colours.tPalette.m3surfaceContainerLow
+                    color: Colours.tPalette.surfaceContainerLow
 
                     RowLayout {
                         id: pendingAppLayout
@@ -2075,7 +2086,7 @@ PageBase {
                                     ? `${pendingAppRow.modelData.id} (${pendingAppRow.modelData.branch})`
                                     : pendingAppRow.modelData.id
                                 font: Tokens.font.label.small
-                                color: Colours.palette.m3outline
+                                color: Colours.palette.outline
                                 elide: Text.ElideRight
                             }
                         }
@@ -2088,7 +2099,7 @@ PageBase {
 
                         StyledText {
                             font: Tokens.font.mono.small
-                            color: Colours.palette.m3onSurfaceVariant
+                            color: Colours.palette.onSurfaceVariant
                             text: pendingAppRow.modelData.oldVersion && pendingAppRow.modelData.oldVersion !== pendingAppRow.modelData.newVersion
                                 ? `${pendingAppRow.modelData.oldVersion} → ${pendingAppRow.modelData.newVersion}`
                                 : (pendingAppRow.modelData.newVersion || "update")
@@ -2109,8 +2120,8 @@ PageBase {
             last: false
             implicitHeight: appsRecentHeader.implicitHeight + Tokens.padding.medium * 2
             color: root.appsRecentExpanded
-                ? Colours.layer(Colours.palette.m3surfaceContainerHigh, 2)
-                : Colours.tPalette.m3surfaceContainer
+                ? Colours.layer(Colours.palette.surfaceContainerHigh, 2)
+                : Colours.tPalette.surfaceContainer
 
             StateLayer {
                 topLeftRadius: appsRecentCard.topLeftRadius
@@ -2132,7 +2143,7 @@ PageBase {
 
                 MaterialIcon {
                     text: "history"
-                    color: appsRecentCard.items.length > 0 ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
+                    color: appsRecentCard.items.length > 0 ? Colours.palette.primary : Colours.palette.onSurfaceVariant
                     fontStyle: Tokens.font.icon.medium
                 }
 
@@ -2151,7 +2162,7 @@ PageBase {
 
                 MaterialIcon {
                     text: "expand_more"
-                    color: Colours.palette.m3onSurfaceVariant
+                    color: Colours.palette.onSurfaceVariant
                     fontStyle: Tokens.font.icon.medium
                     rotation: root.appsRecentExpanded ? 180 : 0
 
@@ -2171,7 +2182,7 @@ PageBase {
                 visible: appsRecentCard.items.length === 0
                 Layout.fillWidth: true
                 implicitHeight: emptyRecentTxt.implicitHeight + Tokens.padding.medium * 2
-                color: Colours.tPalette.m3surfaceContainerLow
+                color: Colours.tPalette.surfaceContainerLow
 
                 StyledText {
                     id: emptyRecentTxt
@@ -2182,7 +2193,7 @@ PageBase {
                     anchors.leftMargin: Tokens.padding.largeIncreased
                     anchors.rightMargin: Tokens.padding.largeIncreased
                     font: Tokens.font.body.small
-                    color: Colours.palette.m3onSurfaceVariant
+                    color: Colours.palette.onSurfaceVariant
                     text: Tr.tr("No app updates recorded yet — click 'Update apps' to run AppMan & Flatpak updates.")
                     wrapMode: Text.WordWrap
                 }
@@ -2198,7 +2209,7 @@ PageBase {
 
                     Layout.fillWidth: true
                     implicitHeight: recentAppLayout.implicitHeight + Tokens.padding.small * 2
-                    color: Colours.tPalette.m3surfaceContainerLow
+                    color: Colours.tPalette.surfaceContainerLow
 
                     RowLayout {
                         id: recentAppLayout
@@ -2221,16 +2232,16 @@ PageBase {
                         StatusPill {
                             text: recentAppRow.modelData.source || "app"
                             pillColour: recentAppRow.modelData.source === "appman"
-                                ? Colours.palette.m3secondaryContainer
-                                : Colours.palette.m3primaryContainer
+                                ? Colours.palette.secondaryContainer
+                                : Colours.palette.primaryContainer
                             textColour: recentAppRow.modelData.source === "appman"
-                                ? Colours.palette.m3onSecondaryContainer
-                                : Colours.palette.m3onPrimaryContainer
+                                ? Colours.palette.onSecondaryContainer
+                                : Colours.palette.onPrimaryContainer
                         }
 
                         StyledText {
                             font: Tokens.font.mono.small
-                            color: Colours.palette.m3onSurfaceVariant
+                            color: Colours.palette.onSurfaceVariant
                             text: recentAppRow.modelData.oldVersion && recentAppRow.modelData.oldVersion !== recentAppRow.modelData.newVersion
                                 ? `${recentAppRow.modelData.oldVersion} → ${recentAppRow.modelData.newVersion}`
                                 : (recentAppRow.modelData.newVersion || recentAppRow.modelData.status || "updated")
@@ -2239,7 +2250,7 @@ PageBase {
                         StyledText {
                             visible: (recentAppRow.modelData.timeStr || "").length > 0
                             font: Tokens.font.label.small
-                            color: Colours.palette.m3outline
+                            color: Colours.palette.outline
                             text: recentAppRow.modelData.timeStr || ""
                         }
                     }
@@ -2259,8 +2270,8 @@ PageBase {
             last: !(root.appsManagedExpanded && hasDetails)
             implicitHeight: appsManagedHeader.implicitHeight + Tokens.padding.medium * 2
             color: root.appsManagedExpanded && hasDetails
-                ? Colours.layer(Colours.palette.m3surfaceContainerHigh, 2)
-                : Colours.tPalette.m3surfaceContainer
+                ? Colours.layer(Colours.palette.surfaceContainerHigh, 2)
+                : Colours.tPalette.surfaceContainer
 
             StateLayer {
                 disabled: !appsManagedCard.hasDetails
@@ -2283,7 +2294,7 @@ PageBase {
 
                 MaterialIcon {
                     text: "apps"
-                    color: Colours.palette.m3onSurfaceVariant
+                    color: Colours.palette.onSurfaceVariant
                     fontStyle: Tokens.font.icon.medium
                 }
 
@@ -2301,7 +2312,7 @@ PageBase {
                 MaterialIcon {
                     visible: appsManagedCard.hasDetails
                     text: "expand_more"
-                    color: Colours.palette.m3onSurfaceVariant
+                    color: Colours.palette.onSurfaceVariant
                     fontStyle: Tokens.font.icon.medium
                     rotation: root.appsManagedExpanded ? 180 : 0
 
@@ -2329,7 +2340,7 @@ PageBase {
                     Layout.fillWidth: true
                     last: index === appsManagedCard.items.length - 1
                     implicitHeight: managedAppLayout.implicitHeight + Tokens.padding.small * 2
-                    color: Colours.tPalette.m3surfaceContainerLow
+                    color: Colours.tPalette.surfaceContainerLow
 
                     RowLayout {
                         id: managedAppLayout
@@ -2352,23 +2363,23 @@ PageBase {
                         StatusPill {
                             text: managedAppRow.modelData.source || "app"
                             pillColour: managedAppRow.modelData.source === "appman"
-                                ? Colours.palette.m3secondaryContainer
-                                : Colours.palette.m3primaryContainer
+                                ? Colours.palette.secondaryContainer
+                                : Colours.palette.primaryContainer
                             textColour: managedAppRow.modelData.source === "appman"
-                                ? Colours.palette.m3onSecondaryContainer
-                                : Colours.palette.m3onPrimaryContainer
+                                ? Colours.palette.onSecondaryContainer
+                                : Colours.palette.onPrimaryContainer
                         }
 
                         StyledText {
                             font: Tokens.font.mono.small
-                            color: Colours.palette.m3onSurfaceVariant
+                            color: Colours.palette.onSurfaceVariant
                             text: managedAppRow.modelData.version || "—"
                         }
 
                         StyledText {
                             visible: (managedAppRow.modelData.size || "").length > 0
                             font: Tokens.font.label.small
-                            color: Colours.palette.m3outline
+                            color: Colours.palette.outline
                             text: managedAppRow.modelData.size || ""
                         }
                     }
@@ -2389,8 +2400,8 @@ PageBase {
             last: !root.changelogExpanded
             implicitHeight: clHeaderCol.implicitHeight + Tokens.padding.large * 2
             color: root.changelogExpanded
-                ? Colours.layer(Colours.palette.m3surfaceContainerHigh, 2)
-                : Colours.tPalette.m3surfaceContainer
+                ? Colours.layer(Colours.palette.surfaceContainerHigh, 2)
+                : Colours.tPalette.surfaceContainer
 
             ColumnLayout {
                 id: clHeaderCol
@@ -2408,7 +2419,7 @@ PageBase {
 
                     MaterialIcon {
                         text: "history"
-                        color: Colours.palette.m3primary
+                        color: Colours.palette.primary
                         fontStyle: Tokens.font.icon.medium
                     }
 
@@ -2426,7 +2437,7 @@ PageBase {
                             Layout.fillWidth: true
                             text: Tr.tr("Features, fixes, Void xbps package batches, and gated commits")
                             font: Tokens.font.label.small
-                            color: Colours.palette.m3onSurfaceVariant
+                            color: Colours.palette.onSurfaceVariant
                         }
                     }
 
@@ -2480,14 +2491,14 @@ PageBase {
                 first: false
                 last: true
                 implicitHeight: emptyClText.implicitHeight + Tokens.padding.large * 2
-                color: Colours.tPalette.m3surfaceContainerLow
+                color: Colours.tPalette.surfaceContainerLow
 
                 StyledText {
                     id: emptyClText
 
                     anchors.centerIn: parent
                     font: Tokens.font.body.small
-                    color: Colours.palette.m3outline
+                    color: Colours.palette.outline
                     text: Tr.tr("No changelog entries match this filter.")
                 }
             }
@@ -2509,8 +2520,8 @@ PageBase {
                     last: !hasShowMoreFooter && index === root.visibleChangelog.length - 1
                     implicitHeight: clRowLayout.implicitHeight + Tokens.padding.small * 2
                     color: modelData.status === "pending"
-                        ? Colours.tPalette.m3surfaceContainerHigh
-                        : Colours.tPalette.m3surfaceContainerLow
+                        ? Colours.tPalette.surfaceContainerHigh
+                        : Colours.tPalette.surfaceContainerLow
 
                     RowLayout {
                         id: clRowLayout
@@ -2537,34 +2548,34 @@ PageBase {
                             }
                             text: clRow.modelData.componentLabel || clRow.modelData.component
                             pillColour: clRow.modelData.status === "pending"
-                                ? Colours.palette.m3primaryContainer
+                                ? Colours.palette.primaryContainer
                                 : clRow.modelData.status === "gated"
-                                    ? Colours.palette.m3tertiaryContainer
-                                    : Colours.palette.m3surfaceContainerHighest
+                                    ? Colours.palette.tertiaryContainer
+                                    : Colours.palette.surfaceContainerHighest
                             textColour: clRow.modelData.status === "pending"
-                                ? Colours.palette.m3onPrimaryContainer
+                                ? Colours.palette.onPrimaryContainer
                                 : clRow.modelData.status === "gated"
-                                    ? Colours.palette.m3onTertiaryContainer
-                                    : Colours.palette.m3onSurfaceVariant
+                                    ? Colours.palette.onTertiaryContainer
+                                    : Colours.palette.onSurfaceVariant
                         }
 
                         StatusPill {
                             visible: clRow.tagStr !== "commit" && clRow.tagStr !== "xbps"
                             text: clRow.tagStr
                             pillColour: clRow.tagStr === "feat" || clRow.tagStr === "pending"
-                                ? Colours.palette.m3primaryContainer
+                                ? Colours.palette.primaryContainer
                                 : clRow.tagStr === "fix" || clRow.tagStr === "perf"
-                                    ? Colours.palette.m3secondaryContainer
+                                    ? Colours.palette.secondaryContainer
                                     : clRow.tagStr === "gated"
-                                        ? Colours.palette.m3tertiaryContainer
-                                        : Colours.palette.m3surfaceContainerHighest
+                                        ? Colours.palette.tertiaryContainer
+                                        : Colours.palette.surfaceContainerHighest
                             textColour: clRow.tagStr === "feat" || clRow.tagStr === "pending"
-                                ? Colours.palette.m3onPrimaryContainer
+                                ? Colours.palette.onPrimaryContainer
                                 : clRow.tagStr === "fix" || clRow.tagStr === "perf"
-                                    ? Colours.palette.m3onSecondaryContainer
+                                    ? Colours.palette.onSecondaryContainer
                                     : clRow.tagStr === "gated"
-                                        ? Colours.palette.m3onTertiaryContainer
-                                        : Colours.palette.m3onSurfaceVariant
+                                        ? Colours.palette.onTertiaryContainer
+                                        : Colours.palette.onSurfaceVariant
                         }
 
                         StyledRect {
@@ -2572,7 +2583,7 @@ PageBase {
                             implicitWidth: clSha.implicitWidth + Tokens.padding.small * 2
                             implicitHeight: clSha.implicitHeight + 4
                             radius: Tokens.rounding.extraSmall
-                            color: Colours.palette.m3surfaceContainerHighest
+                            color: Colours.palette.surfaceContainerHighest
 
                             StyledText {
                                 id: clSha
@@ -2580,7 +2591,7 @@ PageBase {
                                 anchors.centerIn: parent
                                 text: clRow.modelData.shortHash || ""
                                 font: Tokens.font.mono.small
-                                color: Colours.palette.m3onSurfaceVariant
+                                color: Colours.palette.onSurfaceVariant
                             }
                         }
 
@@ -2590,8 +2601,8 @@ PageBase {
                             text: clRow.modelData.subject || ""
                             font: Tokens.font.body.small
                             color: clRow.modelData.status === "gated"
-                                ? Colours.palette.m3onSurfaceVariant
-                                : Colours.palette.m3onSurface
+                                ? Colours.palette.onSurfaceVariant
+                                : Colours.palette.onSurface
                             elide: Text.ElideRight
                         }
 
@@ -2599,7 +2610,7 @@ PageBase {
                             visible: (clRow.modelData.relTime || "").length > 0
                             text: clRow.modelData.relTime || ""
                             font: Tokens.font.label.small
-                            color: Colours.palette.m3outline
+                            color: Colours.palette.outline
                         }
                     }
                 }
@@ -2611,7 +2622,7 @@ PageBase {
                 first: false
                 last: true
                 implicitHeight: showMoreBtn.implicitHeight + Tokens.padding.small * 2
-                color: Colours.tPalette.m3surfaceContainerLow
+                color: Colours.tPalette.surfaceContainerLow
 
                 StateLayer {
                     onClicked: root.changelogShowAll = !root.changelogShowAll
@@ -2625,13 +2636,13 @@ PageBase {
 
                     MaterialIcon {
                         text: root.changelogShowAll ? "unfold_less" : "unfold_more"
-                        color: Colours.palette.m3primary
+                        color: Colours.palette.primary
                         fontStyle: Tokens.font.icon.small
                     }
 
                     StyledText {
                         font: Tokens.font.label.medium
-                        color: Colours.palette.m3primary
+                        color: Colours.palette.primary
                         text: root.changelogShowAll
                             ? Tr.tr("Show fewer")
                             : Tr.tr("Show all %1 entries").arg(root.filteredChangelog.length)
@@ -2653,8 +2664,8 @@ PageBase {
             last: !root.logsExpanded
             implicitHeight: logHeaderRow.implicitHeight + Tokens.padding.medium * 2
             color: root.logsExpanded
-                ? Colours.layer(Colours.palette.m3surfaceContainerHigh, 2)
-                : Colours.tPalette.m3surfaceContainer
+                ? Colours.layer(Colours.palette.surfaceContainerHigh, 2)
+                : Colours.tPalette.surfaceContainer
 
             StateLayer {
                 topLeftRadius: logHeader.topLeftRadius
@@ -2676,7 +2687,7 @@ PageBase {
 
                 MaterialIcon {
                     text: "article"
-                    color: Colours.palette.m3onSurfaceVariant
+                    color: Colours.palette.onSurfaceVariant
                     fontStyle: Tokens.font.icon.medium
                 }
 
@@ -2708,7 +2719,7 @@ PageBase {
 
                 MaterialIcon {
                     text: "expand_more"
-                    color: Colours.palette.m3onSurfaceVariant
+                    color: Colours.palette.onSurfaceVariant
                     fontStyle: Tokens.font.icon.medium
                     rotation: root.logsExpanded ? 180 : 0
 
@@ -2725,7 +2736,7 @@ PageBase {
             first: false
             last: true
             implicitHeight: 220
-            color: Colours.tPalette.m3surfaceContainerLowest
+            color: Colours.tPalette.surfaceContainerLowest
 
             Flickable {
                 id: logFlick
@@ -2748,8 +2759,8 @@ PageBase {
                     wrapMode: Text.WrapAnywhere
                     font: Tokens.font.mono.small
                     color: Updates.logLines.length > 0
-                        ? Colours.palette.m3onSurface
-                        : Colours.palette.m3outline
+                        ? Colours.palette.onSurface
+                        : Colours.palette.outline
                     text: Updates.logLines.length > 0
                         ? Updates.logLines.join("\n")
                         : Tr.tr("No update commands run in this session yet.")

@@ -83,6 +83,7 @@ mkdir -p \
     "$HOME/.config/foot" \
     "$HOME/.config/micro" \
     "$HOME/.config/quickshell" \
+    "$HOME/.config/wireplumber/wireplumber.conf.d" \
     "$HOME/.config/xdg-desktop-portal" \
     "$HOME/.local/bin"
 
@@ -91,6 +92,7 @@ TARGETS=(
     ".bashrc.local"
     ".config/btop/btop.conf"
     ".config/caelestia/shell.json"
+    ".config/caelestia/config.json"
     ".config/caelestia/hypr-vars.lua"
     ".config/caelestia/hypr-user.lua"
     ".config/caelestia/hypr-host.lua"
@@ -98,8 +100,11 @@ TARGETS=(
     ".config/foot/update-colors.sh"
     ".config/micro/bindings.json"
     ".config/quickshell/caelestia"
+    ".config/wireplumber/wireplumber.conf.d/51-disable-bt-mic.conf"
     ".config/xdg-desktop-portal/hyprland-portals.conf"
     ".local/bin/terraria-sync"
+    ".local/bin/gsr-replay"
+    ".local/bin/lid-caffeine-power"
 )
 
 for rel in "${TARGETS[@]}"; do
@@ -123,6 +128,18 @@ if [[ -f "$DOTFILES_DIR/system/udev/99-power-profile.rules" ]] && command -v pow
     sudo udevadm control --reload-rules || true
 fi
 
+if [[ -f "$DOTFILES_DIR/system/udev/99-pci-runtime-pm.rules" ]] && [[ -d /etc/udev/rules.d ]]; then
+    echo "Installing /etc/udev/rules.d/99-pci-runtime-pm.rules..."
+    sudo install -Dm644 "$DOTFILES_DIR/system/udev/99-pci-runtime-pm.rules" /etc/udev/rules.d/99-pci-runtime-pm.rules
+    sudo udevadm control --reload-rules || true
+fi
+
+if [[ -f "$DOTFILES_DIR/system/NetworkManager/99-wifi-powersave.conf" ]] && [[ -d /etc/NetworkManager/conf.d ]]; then
+    echo "Installing /etc/NetworkManager/conf.d/99-wifi-powersave.conf..."
+    sudo install -Dm644 "$DOTFILES_DIR/system/NetworkManager/99-wifi-powersave.conf" /etc/NetworkManager/conf.d/99-wifi-powersave.conf
+    sudo rm -f /etc/NetworkManager/conf.d/99-wifi-powersave-off.conf /etc/udev/rules.d/81-wifi-powersave-off.rules
+fi
+
 if [[ -f "$DOTFILES_DIR/system/polkit/50-gsr-kms-server.rules" ]] && [[ -d /etc/polkit-1/rules.d ]]; then
     echo "Installing /etc/polkit-1/rules.d/50-gsr-kms-server.rules..."
     sudo install -Dm644 "$DOTFILES_DIR/system/polkit/50-gsr-kms-server.rules" /etc/polkit-1/rules.d/50-gsr-kms-server.rules
@@ -131,6 +148,11 @@ fi
 if [[ -x /usr/bin/gsr-kms-server ]] && command -v setcap >/dev/null 2>&1; then
     echo "Setting cap_sys_admin+ep on /usr/bin/gsr-kms-server..."
     sudo setcap cap_sys_admin+ep /usr/bin/gsr-kms-server
+fi
+
+if [[ "$DISTRO" == "void" && -f "$DOTFILES_DIR/system/acpi/handler.sh" && -d /etc/acpi ]]; then
+    echo "Installing /etc/acpi/handler.sh..."
+    sudo install -Dm755 "$DOTFILES_DIR/system/acpi/handler.sh" /etc/acpi/handler.sh
 fi
 
 if [[ -f "$DOTFILES_DIR/system/keyd/default.conf" ]]; then
@@ -158,4 +180,4 @@ if [[ "$DISTRO" == "cachyos" || "$DISTRO" == "arch" ]]; then
     fi
 fi
 
-echo "Done! Reload Hyprland/Caelestia with: hyprctl reload && caelestia shell -r -d"
+echo "Done! Reload Hyprland/Caelestia with: hyprctl reload && caelestia shell restart -d"

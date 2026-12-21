@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import Quickshell
 import Caelestia.Config
 import Caelestia.I18n
+import Caelestia.Scheme
 import qs.components
 import qs.components.controls
 import qs.services
@@ -46,7 +47,7 @@ ColumnLayout {
                 return Tr.tr("Scanning for displays...");
             return Tr.trN("%n display available", "%n displays available", WirelessDisplay.sinks.length);
         }
-        color: Colours.palette.m3onSurfaceVariant
+        color: Colours.palette.onSurfaceVariant
         font: Tokens.font.body.small
     }
 
@@ -56,7 +57,7 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.rightMargin: Tokens.padding.extraSmall
         text: WirelessDisplay.errorMessage.length > 0 ? WirelessDisplay.errorMessage : WirelessDisplay.doctorWarning
-        color: WirelessDisplay.errorMessage.length > 0 ? Colours.palette.m3error : Colours.palette.m3onSurfaceVariant
+        color: WirelessDisplay.errorMessage.length > 0 ? Colours.palette.error : Colours.palette.onSurfaceVariant
         font: Tokens.font.body.small
         wrapMode: Text.WordWrap
     }
@@ -104,7 +105,7 @@ ColumnLayout {
 
             MaterialIcon {
                 text: sinkItem.isConnected ? "cast_connected" : "tv"
-                color: sinkItem.isConnected ? Colours.palette.m3primary : Colours.palette.m3onSurfaceVariant
+                color: sinkItem.isConnected ? Colours.palette.primary : Colours.palette.onSurfaceVariant
             }
 
             StyledText {
@@ -114,7 +115,7 @@ ColumnLayout {
                 text: sinkItem.modelData.name
                 elide: Text.ElideRight
                 font: Tokens.font.body.builders.medium.weight(sinkItem.isConnected ? Font.Medium : Font.Normal).build()
-                color: sinkItem.isConnected ? Colours.palette.m3primary : Colours.palette.m3onSurface
+                color: sinkItem.isConnected ? Colours.palette.primary : Colours.palette.onSurface
             }
 
             StyledRect {
@@ -122,7 +123,7 @@ ColumnLayout {
                 implicitHeight: connectIcon.implicitHeight + Tokens.padding.extraSmall
 
                 radius: Tokens.rounding.full
-                color: Qt.alpha(Colours.palette.m3primary, sinkItem.isConnected ? 1 : 0)
+                color: Qt.alpha(Colours.palette.primary, sinkItem.isConnected ? 1 : 0)
 
                 CircularIndicator {
                     anchors.fill: parent
@@ -130,7 +131,7 @@ ColumnLayout {
                 }
 
                 StateLayer {
-                    color: sinkItem.isConnected ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
+                    color: sinkItem.isConnected ? Colours.palette.onPrimary : Colours.palette.onSurface
                     disabled: sinkItem.loading || !WirelessDisplay.available || (WirelessDisplay.connecting && !sinkItem.isConnecting)
 
                     onClicked: {
@@ -147,7 +148,7 @@ ColumnLayout {
                     anchors.centerIn: parent
                     animate: true
                     text: sinkItem.isConnected ? "link_off" : "link"
-                    color: sinkItem.isConnected ? Colours.palette.m3onPrimary : Colours.palette.m3onSurface
+                    color: sinkItem.isConnected ? Colours.palette.onPrimary : Colours.palette.onSurface
 
                     opacity: sinkItem.loading ? 0 : 1
 
@@ -167,10 +168,10 @@ ColumnLayout {
         implicitHeight: rescanBtn.implicitHeight + Tokens.padding.small
 
         radius: Tokens.rounding.full
-        color: Colours.palette.m3primaryContainer
+        color: Colours.palette.primaryContainer
 
         StateLayer {
-            color: Colours.palette.m3onPrimaryContainer
+            color: Colours.palette.onPrimaryContainer
             disabled: WirelessDisplay.scanning || !WirelessDisplay.available
             onClicked: WirelessDisplay.discover()
         }
@@ -188,13 +189,13 @@ ColumnLayout {
                 Layout.topMargin: Math.round(fontInfo.pointSize * 0.0575)
                 animate: true
                 text: "cast"
-                color: Colours.palette.m3onPrimaryContainer
+                color: Colours.palette.onPrimaryContainer
             }
 
             StyledText {
                 Layout.topMargin: -Math.round(scanIcon.fontInfo.pointSize * 0.0575)
                 text: Tr.tr("Rescan displays")
-                color: Colours.palette.m3onPrimaryContainer
+                color: Colours.palette.onPrimaryContainer
             }
 
             Behavior on opacity {
