@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=WhatsApp
+GenericName=WhatsApp Client
+Comment=A native WhatsApp client
+Exec=/home/theo/.local/bin/zapfast-launch %U
+Icon=/home/theo/Applications/zapfast/icons/zapfast
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=whatsapp;zapfast;chat;messaging;
+StartupWMClass=zapfast
+MimeType=x-scheme-handler/whatsapp;x-scheme-handler/wa;
+SingleMainWindow=true
+Actions=quit;
+
+[Desktop Action quit]
+Name=Quit WhatsApp
+Exec=/home/theo/.local/bin/zapfast-launch quit

@@ -85,7 +85,8 @@ mkdir -p \
     "$HOME/.config/quickshell" \
     "$HOME/.config/wireplumber/wireplumber.conf.d" \
     "$HOME/.config/xdg-desktop-portal" \
-    "$HOME/.local/bin"
+    "$HOME/.local/bin" \
+    "$HOME/.local/share/applications"
 
 TARGETS=(
     ".bashrc"
@@ -96,6 +97,7 @@ TARGETS=(
     ".config/caelestia/hypr-vars.lua"
     ".config/caelestia/hypr-user.lua"
     ".config/caelestia/hypr-host.lua"
+    ".config/code-flags.conf"
     ".config/foot/foot.ini"
     ".config/foot/update-colors.sh"
     ".config/micro/bindings.json"
@@ -105,6 +107,13 @@ TARGETS=(
     ".local/bin/terraria-sync"
     ".local/bin/gsr-replay"
     ".local/bin/lid-caffeine-power"
+    ".local/bin/zapfast-launch"
+    ".local/bin/discord"
+    ".local/bin/code"
+    ".local/bin/update-vscode"
+    ".local/share/applications/code.desktop"
+    ".local/share/applications/zapfast-AM.desktop"
+    ".local/share/applications/spotifast-AM.desktop"
 )
 
 for rel in "${TARGETS[@]}"; do

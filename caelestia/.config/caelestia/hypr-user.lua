@@ -18,9 +18,6 @@ hl.config({
     },
 })
 
--- Regional screenshot to clipboard (Ctrl + Shift + 4 / physical Left Ctrl + Shift + 4)
-hl.bind("CTRL + SHIFT + 4", hl.dsp.exec_cmd('grim -g "$(slurp)" - | wl-copy'))
-
 -- macOS-style extras (physical Left Ctrl = Command via keyd) ---------------------------
 
 -- Drag/resize windows with physical Left Super (CTRL via keyd) instead of physical Left Ctrl (SUPER)
@@ -31,18 +28,21 @@ hl.bind("CTRL + mouse:273", hl.dsp.window.resize(), { mouse = true })
 
 -- Auto-paste selected clipboard entry into the active window (physical Super + V -> SUPER + V via keyd)
 hl.unbind("SUPER + V")
-hl.bind("SUPER + V", hl.dsp.exec_cmd([[pkill fuzzel || (caelestia clipboard && sleep 0.1 && hyprctl dispatch 'hl.dsp.send_shortcut({ mods = "CTRL", key = "v" })')]]))
+hl.bind("SUPER + V", hl.dsp.exec_cmd([[pkill fuzzel || (caelestia clipboard pick && sleep 0.1 && hyprctl dispatch 'hl.dsp.send_shortcut({ mods = "CTRL", key = "v" })')]]))
 
 -- Instant replay clip (physical Super+G -> SUPER+G via keyd; Super+Alt+G toggles manually)
 hl.bind("SUPER + G", hl.dsp.exec_cmd(home .. "/.local/bin/gsr-replay save"))
 hl.bind("SUPER + ALT + G", hl.dsp.exec_cmd(home .. "/.local/bin/gsr-replay toggle"))
 
 
--- Cmd+H / Cmd+M hide or minimise the active window into a special workspace.
+-- Toggle the minimized special workspace (move windows with SUPER + ALT + SHIFT + H).
 hl.bind("SUPER + ALT + H", hl.dsp.workspace.toggle_special("minimized"))
 
 -- Caelestia's shell restart binds use R, which keyd sends to the focused app
--- (Cmd+R), so keep equivalent bindings on a free key.
+-- (Cmd+R), so unbind them (and the test notification bind) and keep F12 equivalents.
+hl.unbind("CTRL + SUPER + SHIFT + R")
+hl.unbind("CTRL + SUPER + ALT + R")
+hl.unbind("SUPER + ALT + F12")
 hl.bind("CTRL + SUPER + SHIFT + F12", hl.dsp.exec_cmd("caelestia shell stop"), { release = true })
 hl.bind("CTRL + SUPER + ALT + F12", hl.dsp.exec_cmd("caelestia shell restart -d"), { release = true })
 
@@ -50,6 +50,7 @@ hl.bind("CTRL + SUPER + ALT + F12", hl.dsp.exec_cmd("caelestia shell restart -d"
 hl.bind("SUPER + ALT + SHIFT + M", hl.dsp.window.move({ workspace = "special:music" }))
 hl.bind("SUPER + ALT + SHIFT + D", hl.dsp.window.move({ workspace = "special:communication" }))
 hl.bind("SUPER + ALT + SHIFT + R", hl.dsp.window.move({ workspace = "special:todo" }))
+hl.bind("SUPER + ALT + SHIFT + H", hl.dsp.window.move({ workspace = "special:minimized", follow = false }))
 
 -- Auto-move Spotifast, ZapFast, and Discord Phoenix into their special workspaces
 hl.window_rule({ match = { class = "spotifast" }, workspace = "special:music" })
@@ -88,6 +89,8 @@ hl.window_rule({
 
 -- Auto-start 30s gpu-screen-recorder RAM replay buffer while a game is open
 local excluded_game_classes = {
+    foot = true,
+    footclient = true,
     steam = true,
     steamwebhelper = true,
     heroic = true,
@@ -228,22 +231,24 @@ local function fullscreen_screenshot()
             .. 'grim ' .. mon_arg .. '"$dest" && wl-copy --type image/png < "$dest"'
         )
     else
-        hl.exec_cmd("caelestia screenshot screen")
+        hl.exec_cmd("caelestia screenshot screen -c")
     end
 end
 
-local function region_screenshot()
-    if is_game_window(hl.get_active_window()) then
-        hl.exec_cmd(
-            'geom="$(slurp)" || exit 0; '
-            .. '[ -n "$geom" ] || exit 0; '
-            .. 'dir="${CAELESTIA_SCREENSHOTS_DIR:-${XDG_PICTURES_DIR:-$HOME/Pictures}/Screenshots}"; '
-            .. 'mkdir -p "$dir"; '
-            .. 'dest="$dir/$(date +%Y%m%d%H%M%S).png"; '
-            .. 'grim -g "$geom" "$dest" && wl-copy --type image/png < "$dest"'
-        )
-    else
-        hl.exec_cmd("caelestia screenshot region -e")
+local function region_screenshot(edit)
+    return function()
+        if is_game_window(hl.get_active_window()) then
+            hl.exec_cmd(
+                'geom="$(slurp)" || exit 0; '
+                .. '[ -n "$geom" ] || exit 0; '
+                .. 'dir="${CAELESTIA_SCREENSHOTS_DIR:-${XDG_PICTURES_DIR:-$HOME/Pictures}/Screenshots}"; '
+                .. 'mkdir -p "$dir"; '
+                .. 'dest="$dir/$(date +%Y%m%d%H%M%S).png"; '
+                .. 'grim -g "$geom" "$dest" && wl-copy --type image/png < "$dest"'
+            )
+        else
+            hl.exec_cmd(edit and "caelestia screenshot region -e -c" or "caelestia screenshot region -c")
+        end
     end
 end
 
@@ -252,10 +257,88 @@ hl.unbind("SUPER + SHIFT + 3")
 hl.unbind("SUPER + SHIFT + 4")
 hl.bind("Print", fullscreen_screenshot, { locked = true })
 hl.bind("SUPER + SHIFT + 3", fullscreen_screenshot, { locked = true })
-hl.bind("SUPER + SHIFT + 4", region_screenshot)
+hl.bind("SUPER + SHIFT + 4", region_screenshot(false))
+hl.bind("SUPER + SHIFT + 5", region_screenshot(true))
+
+local function shell_quote(s)
+    return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
+end
+
+local last_game_toast = {}
+
+local function is_same_window(a, b)
+    if a == b then return true end
+    if a.stable_id ~= nil and b.stable_id ~= nil and a.stable_id == b.stable_id then
+        return true
+    end
+    if a.address ~= nil and b.address ~= nil and a.address == b.address then
+        return true
+    end
+    return false
+end
+
+local function route_game_window(win)
+    local win_ws_id = win.workspace and win.workspace.id
+    local occupied = {}
+    local other_on_same_ws = false
+    local same_pid_ws = nil
+
+    for _, w in ipairs(hl.get_windows() or {}) do
+        if not is_same_window(w, win) then
+            local ws_id = w.workspace and w.workspace.id
+            if type(ws_id) == "number" and ws_id > 0 then
+                occupied[ws_id] = true
+                if ws_id == win_ws_id then
+                    other_on_same_ws = true
+                end
+                if win.pid and win.pid > 0 and w.pid == win.pid then
+                    same_pid_ws = ws_id
+                end
+            end
+        end
+    end
+
+    if type(win_ws_id) == "number" and win_ws_id > 0 and not other_on_same_ws then
+        return
+    end
+
+    local target_ws
+    if same_pid_ws and same_pid_ws ~= win_ws_id then
+        target_ws = same_pid_ws
+    else
+        target_ws = 1
+        while occupied[target_ws] do
+            target_ws = target_ws + 1
+        end
+    end
+
+    hl.dispatch(hl.dsp.window.move({ window = win, workspace = target_ws, follow = false }))
+
+    local toast_key = (win.pid and win.pid > 0) and ("pid:" .. tostring(win.pid))
+        or ("class:" .. tostring((win.class and win.class ~= "") and win.class or "game"))
+    local now = os.time()
+    if last_game_toast[toast_key] and (now - last_game_toast[toast_key]) < 10 then
+        return
+    end
+    last_game_toast[toast_key] = now
+
+    local label = (type(win.title) == "string" and win.title ~= "") and win.title
+        or ((type(win.class) == "string" and win.class ~= "") and win.class or "Game")
+    if #label > 60 then
+        label = label:sub(1, 57) .. "..."
+    end
+
+    hl.exec_cmd(
+        "qs -c caelestia ipc call toaster info "
+        .. shell_quote("Game launched") .. " "
+        .. shell_quote(label .. " opened on workspace " .. tostring(target_ws)) .. " "
+        .. shell_quote("gamepad")
+    )
+end
 
 hl.on("window.open", function(win)
     if is_game_window(win) then
+        route_game_window(win)
         hl.exec_cmd(home .. "/.local/bin/gsr-replay sync")
     end
 end)

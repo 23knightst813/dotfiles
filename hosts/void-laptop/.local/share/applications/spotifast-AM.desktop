@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Spotify
+GenericName=Music Player
+Comment=A native Spotify client
+Exec=/home/theo/.local/bin/spotifast %u
+Terminal=false
+Categories=AudioVideo;Audio;Player;Music;
+Keywords=spotify;music;player;streaming;spotifast;
+Icon=/home/theo/Applications/spotifast/icons/spotifast
+StartupNotify=true
+StartupWMClass=spotifast
+MimeType=x-scheme-handler/spotify;

@@ -1,0 +1,64 @@
+#!/bin/sh
+set -eu
+
+API_URL="https://update.code.visualstudio.com/api/update/linux-x64/stable/latest"
+OPT_DIR="$HOME/.local/opt"
+INSTALL_DIR="$OPT_DIR/vscode"
+NEW_DIR="$OPT_DIR/vscode.new"
+OLD_DIR="$OPT_DIR/vscode.old"
+PKG_JSON="$INSTALL_DIR/resources/app/package.json"
+
+TMP_DIR=""
+cleanup() {
+    rc=$?
+    [ -n "$TMP_DIR" ] && rm -rf "$TMP_DIR"
+    [ -d "$NEW_DIR" ] && rm -rf "$NEW_DIR"
+    return "$rc"
+}
+trap cleanup EXIT INT TERM
+
+for cmd in curl jq sha256sum tar mktemp; do
+    command -v "$cmd" >/dev/null 2>&1 || { echo "update-vscode: missing $cmd" >&2; exit 1; }
+done
+
+meta="$(curl -fsSL "$API_URL")"
+latest="$(printf '%s' "$meta" | jq -er '.productVersion')"
+url="$(printf '%s' "$meta" | jq -er '.url')"
+expected_sha="$(printf '%s' "$meta" | jq -er '.sha256hash')"
+
+installed=""
+[ -r "$PKG_JSON" ] && installed="$(jq -r '.version // empty' "$PKG_JSON")"
+
+if [ "$installed" = "$latest" ]; then
+    echo "VS Code is already up to date ($installed)."
+    exit 0
+fi
+
+echo "Updating VS Code: ${installed:-none} -> $latest"
+mkdir -p "$OPT_DIR"
+TMP_DIR="$(mktemp -d)"
+tarball="$TMP_DIR/vscode.tar.gz"
+
+curl -fSL -o "$tarball" "$url"
+actual_sha="$(sha256sum "$tarball" | awk '{print $1}')"
+if [ "$actual_sha" != "$expected_sha" ]; then
+    echo "update-vscode: SHA256 mismatch (expected $expected_sha, got $actual_sha)" >&2
+    exit 1
+fi
+
+rm -rf "$NEW_DIR"
+mkdir -p "$NEW_DIR"
+tar -xzf "$tarball" -C "$NEW_DIR" --strip-components=1
+[ -x "$NEW_DIR/bin/code" ] || { echo "update-vscode: extracted archive missing bin/code" >&2; exit 1; }
+
+rm -rf "$OLD_DIR"
+[ -d "$INSTALL_DIR" ] && mv "$INSTALL_DIR" "$OLD_DIR"
+if mv "$NEW_DIR" "$INSTALL_DIR"; then
+    rm -rf "$OLD_DIR"
+else
+    [ -d "$OLD_DIR" ] && [ ! -e "$INSTALL_DIR" ] && mv "$OLD_DIR" "$INSTALL_DIR"
+    echo "update-vscode: swap failed; rolled back" >&2
+    exit 1
+fi
+
+echo "Updated VS Code to $latest."

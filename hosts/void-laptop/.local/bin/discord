@@ -1,0 +1,21 @@
+#!/bin/sh
+# Mask raw Intel IPU7 MIPI CSI-2 nodes so Discord only sees the working
+# /dev/video42 ("Internal Front Camera") and never locks /dev/video0.
+if command -v bwrap >/dev/null 2>&1; then
+  hide_args=""
+  for f in /sys/class/video4linux/video*/name; do
+    [ -r "$f" ] || continue
+    case "$(cat "$f" 2>/dev/null)" in
+      *IPU7*|*ipu7*)
+        dev="/dev/$(basename "$(dirname "$f")")"
+        [ -e "$dev" ] && hide_args="$hide_args --bind /dev/null $dev"
+        ;;
+    esac
+  done
+  if [ -n "$hide_args" ]; then
+    # shellcheck disable=SC2086
+    exec bwrap --dev-bind / / $hide_args -- /home/theo/Applications/discord-phoenix/DiscordDevelopment "$@"
+  fi
+fi
+
+exec /home/theo/Applications/discord-phoenix/DiscordDevelopment "$@"

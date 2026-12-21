@@ -1,0 +1,21 @@
+#!/bin/sh
+# Mask raw Intel IPU7 MIPI CSI-2 nodes so ZapFast (linuxvideo V4L2) only sees
+# /dev/video42 ("Internal Front Camera") and never selects /dev/video0.
+if command -v bwrap >/dev/null 2>&1; then
+  hide_args=""
+  for f in /sys/class/video4linux/video*/name; do
+    [ -r "$f" ] || continue
+    case "$(cat "$f" 2>/dev/null)" in
+      *IPU7*|*ipu7*)
+        dev="/dev/$(basename "$(dirname "$f")")"
+        [ -e "$dev" ] && hide_args="$hide_args --bind /dev/null $dev"
+        ;;
+    esac
+  done
+  if [ -n "$hide_args" ]; then
+    # shellcheck disable=SC2086
+    exec bwrap --dev-bind / / $hide_args -- env APPIMAGE_EXTRACT_AND_RUN=1 /home/theo/.local/bin/zapfast "$@"
+  fi
+fi
+
+exec /home/theo/.local/bin/zapfast "$@"

@@ -1,0 +1,6 @@
+# Remaining AppMan-managed applications on void-laptop.
+# Reinstall with: grep -v '^#' appman-apps.txt | xargs -r appman -i
+r2modman
+upscayl
+spotifast
+zapfast

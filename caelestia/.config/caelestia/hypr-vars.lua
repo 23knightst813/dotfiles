@@ -71,11 +71,10 @@ return {
     kbBrowser                  = "SUPER + B",
     kbEditor                   = "SUPER + E",
     kbFileExplorer             = "SUPER + SHIFT + D",
-    kbAudioSettings            = "CTRL + ALT + V",
+    kbAudioSettings            = "CTRL + ALT + A",
 
     -- Utilities
     kbScreenshot               = { "Print", "SUPER + SHIFT + 3" },
-    kbScreenshotFreeze         = "SUPER + SHIFT + 5",
     kbScreenshotRegion         = "SUPER + SHIFT + 4",
     kbRecord                   = "CTRL + ALT + R",
     kbRecordSound              = "CTRL + SHIFT + ALT + R",
@@ -93,9 +92,9 @@ return {
     -- Tapping physical Left Super (mapped to F19 on tap, Control/win_ctrl on hold by keyd) opens the launcher.
     kbLauncher                 = "F19",
     kbSession                  = { "CTRL + ALT + Delete", "SUPER + SHIFT + Q" },
-    kbShowSidebar              = "SUPER + ALT + Page_Up",
+    kbShowSidebar              = "SUPER + bracketleft",
     kbClearNotifs              = "CTRL + ALT + C",
-    kbShowPanels               = "SUPER + ALT + Page_Down",
+    kbShowPanels               = "SUPER + bracketright",
     kbLock                     = "CTRL + SUPER + Q",
     kbRestoreLock              = "SUPER + ALT + Escape",
     kbSleep                    = "SUPER + ALT + SHIFT + Escape",
@@ -103,6 +102,6 @@ return {
     -- Clipboard and emoji picker (keyd maps physical Super+V -> SUPER+V, physical Super+Alt+V -> SUPER+ALT+V)
     kbClipboard                = "SUPER + V",
     kbClipboardDel             = "SUPER + ALT + V",
-    kbClipboardPasteLatest     = "CTRL + SHIFT + ALT + V",
+    kbClipboardPasteLatest     = "",
     kbEmoji                    = "CTRL + SUPER + Space",
 }
